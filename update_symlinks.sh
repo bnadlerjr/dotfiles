@@ -130,6 +130,11 @@ echo " ...linking non-Plannotator skills into ~/.pi/agent/skills"
 "${DIR}/bin/link-pi-skills" "${DIR}/claude/skills" "${HOME}/.pi/agent/skills"
 echo " ...~/.pi/agent/skills re-linked"
 
+echo " ...removing ~/.pi/agent/AGENTS.md"
+rm -r ~/.pi/agent/AGENTS.md
+ln -s ${DIR}/pi/AGENTS.md ~/.pi/agent/AGENTS.md
+echo " ...~/.pi/agent/AGENTS.md re-linked"
+
 echo " ...removing ~/.pi/agent/prompts"
 rm -r ~/.pi/agent/prompts
 ln -s ${DIR}/claude/commands ~/.pi/agent/prompts
