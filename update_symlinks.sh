@@ -49,6 +49,13 @@ rm -f ~/.config/herdr-core/config.toml
 ln -s ${DIR}/herdr-core/config.toml ~/.config/herdr-core/config.toml
 echo " ...herdr-core config re-linked"
 
+# Keep PSC's personal defaults under version control.
+echo " ...removing ~/.config/psc/config.toml"
+mkdir -p ~/.config/psc
+rm -f ~/.config/psc/config.toml
+ln -s ${DIR}/psc/config.toml ~/.config/psc/config.toml
+echo " ...psc config re-linked"
+
 # Install managed GitHub plugins declared as "OWNER/REPO[/SUBDIR] [REF]".
 # REF is optional; omitting it lets Herdr install the repository's default
 # version, while a tag or commit pins the plugin to that version.
