@@ -1,0 +1,118 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+
+"""Run ticket-blind PSC codebase research in an isolated harness process."""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+
+
+def repository_guard_path() -> Path:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "pi"
+        / "extensions"
+        / "research-repository-guard.ts"
+    )
+    if not path.is_file():
+        raise FileNotFoundError("trusted research repository guard not found")
+    return path
+
+
+def worker_command(
+    harness: str, guard_path: Path | None = None
+) -> list[str]:
+    if harness == "pi":
+        return [
+            "pi",
+            "--print",
+            "--no-session",
+            "--no-context-files",
+            "--no-mcp",
+            "--no-extensions",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-themes",
+            "--no-approve",
+            "--extension",
+            str(guard_path or repository_guard_path()),
+            "--offline",
+            "--tools",
+            "read,grep,find,ls",
+        ]
+    if harness == "claude":
+        return [
+            "claude",
+            "--print",
+            "--no-session-persistence",
+            "--safe-mode",
+            "--disable-slash-commands",
+            "--restricted",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "",
+            "--permission-mode",
+            "dontAsk",
+            "--allowedTools",
+            "Read,Glob,Grep,Task",
+        ]
+    raise ValueError(f"unsupported harness: {harness}")
+
+
+def explore_command_path(harness: str) -> Path:
+    repository_command = (
+        Path(__file__).resolve().parents[1]
+        / "claude"
+        / "commands"
+        / "explore-codebase.md"
+    )
+    installed_command = (
+        Path.home() / ".pi" / "agent" / "prompts" / "explore-codebase.md"
+        if harness == "pi"
+        else Path.home() / ".claude" / "commands" / "explore-codebase.md"
+    )
+    for candidate in (repository_command, installed_command):
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError("trusted explore-codebase command not found")
+
+
+def render_prompt(questions_path: Path, command_path: Path) -> str:
+    questions = questions_path.read_text().strip()
+    if not questions:
+        raise ValueError("research questions are empty")
+    command = command_path.read_text()
+    if command.count("$ARGUMENTS") != 1:
+        raise ValueError("trusted explore-codebase command has invalid arguments marker")
+    return command.replace("$ARGUMENTS", questions).rstrip() + "\n"
+
+
+def run(
+    harness: str, questions_path: Path, command_path: Path | None = None
+) -> int:
+    prompt = render_prompt(
+        questions_path, command_path or explore_command_path(harness)
+    )
+    result = subprocess.run(
+        worker_command(harness), input=prompt, text=True, check=False
+    )
+    return result.returncode
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("harness", choices=("pi", "claude"))
+    parser.add_argument("prompt", type=Path)
+    options = parser.parse_args(argv)
+    return run(options.harness, options.prompt)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

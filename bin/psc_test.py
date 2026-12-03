@@ -1,4 +1,4 @@
-"""Tests for the psc discovery workflow launcher.
+"""Tests for the psc workflow launcher.
 
 Run with: uv run --with pytest pytest bin/psc_test.py
 """
@@ -32,6 +32,34 @@ def psc():
 
 def test_cli_exists():
     assert CLI.exists(), "psc has not been implemented"
+
+
+def test_discover_and_plan_commands_parse_with_stage_and_workflow(psc):
+    discover = psc.parse_args(["discover", "shape", "POPS-12"])
+    research = psc.parse_args(
+        [
+            "plan",
+            "research",
+            "eng-44",
+            "--tracker",
+            "linear",
+            "--harness",
+            "claude",
+        ]
+    )
+
+    assert (discover.stage, discover.workflow, discover.issue) == (
+        "discover",
+        "shape",
+        "POPS-12",
+    )
+    assert (
+        research.stage,
+        research.workflow,
+        research.issue,
+        research.tracker,
+        research.harness,
+    ) == ("plan", "research", "ENG-44", "linear", "claude")
 
 
 def test_flags_override_config_and_missing_values_are_rejected(psc):
@@ -271,8 +299,10 @@ def test_linear_normalization_rejects_malformed_label_nodes(psc):
         psc.normalize_linear_issue(payload)
 
 
-def test_launcher_context_is_versioned_json_with_workflow_mutation(psc):
-    rendered = psc.render_launcher_context("to-stories", source_issue())
+def test_discovery_launcher_context_is_versioned_json_with_workflow_mutation(psc):
+    rendered = psc.render_launcher_context(
+        "discover", "to-stories", "pi", source_issue()
+    )
     start = rendered.index("\n") + 1
     end = rendered.rindex("\n")
     context = json.loads(rendered[start:end])
@@ -281,8 +311,10 @@ def test_launcher_context_is_versioned_json_with_workflow_mutation(psc):
     assert rendered.endswith("\n</psc-launch-context>")
     assert rendered.count("</psc-launch-context>") == 1
     assert context == {
-        "version": 1,
+        "version": 2,
+        "stage": "discover",
         "workflow": "to-stories",
+        "harness": "pi",
         "source_issue": source_issue(),
         "mutation": {
             "kind": "create-children-and-record-order",
@@ -292,26 +324,61 @@ def test_launcher_context_is_versioned_json_with_workflow_mutation(psc):
     }
 
 
-def test_initial_prompt_uses_the_existing_shared_command(psc):
-    prompt = psc.initial_prompt(
-        "refine-story", "<psc-launch-context>{}</psc-launch-context>"
+def test_plan_research_context_omits_tracker_mutation(psc):
+    rendered = psc.render_launcher_context(
+        "plan", "research", "claude", source_issue(issue_type="Story")
     )
+    start = rendered.index("\n") + 1
+    end = rendered.rindex("\n")
 
-    assert prompt.startswith("/refine-story ")
-    assert prompt.endswith("<psc-launch-context>{}</psc-launch-context>")
+    assert json.loads(rendered[start:end]) == {
+        "version": 2,
+        "stage": "plan",
+        "workflow": "research",
+        "harness": "claude",
+        "source_issue": source_issue(issue_type="Story"),
+    }
+
+
+def test_initial_prompt_uses_the_stage_workflow_shared_command(psc):
+    context = "<psc-launch-context>{}</psc-launch-context>"
+
+    assert psc.initial_prompt("discover", "refine-story", context) == (
+        f"/refine-story {context}"
+    )
+    assert psc.initial_prompt("plan", "research", context) == f"/research {context}"
 
 
 def test_decomposition_preflight_rejects_non_epic_jira_and_linear_without_team(psc):
     with pytest.raises(psc.PscError, match="Jira Epic"):
-        psc.validate_workflow_source("to-stories", source_issue(issue_type="Story"))
+        psc.validate_workflow_source(
+            "discover", "to-stories", source_issue(issue_type="Story")
+        )
     with pytest.raises(psc.PscError, match="Linear.*team"):
         psc.validate_workflow_source(
+            "discover",
             "to-stories",
             source_issue(tracker="linear", issue_type=None, project=None, team=None),
         )
 
-    psc.validate_workflow_source("to-stories", source_issue())
-    psc.validate_workflow_source("shape", source_issue(issue_type="Story"))
+    psc.validate_workflow_source("discover", "to-stories", source_issue())
+    psc.validate_workflow_source(
+        "discover", "shape", source_issue(issue_type="Story")
+    )
+    psc.validate_workflow_source(
+        "plan", "research", source_issue(issue_type="Story")
+    )
+
+
+def test_plan_research_requires_the_isolated_worker_helper(psc, monkeypatch):
+    monkeypatch.setattr(
+        psc.shutil,
+        "which",
+        lambda command: None if command == "psc-research-worker" else f"/bin/{command}",
+    )
+
+    with pytest.raises(psc.PscError, match="psc-research-worker"):
+        psc.require_runtime_commands("jira", "pi", False, research=True)
 
 
 def test_herdr_agent_kind_is_checked_before_tracker_fetch(psc, monkeypatch):
@@ -360,8 +427,7 @@ def test_fetch_uses_tracker_cli_without_a_shell(psc, monkeypatch):
             ["npx", "-y", "linearis", "issues", "read", "ENG-44"],
             {
                 "text": True,
-                "stdout": subprocess.PIPE,
-                "stderr": subprocess.PIPE,
+                "capture_output": True,
                 "check": False,
             },
         )
@@ -497,6 +563,7 @@ def test_inside_herdr_creates_a_tab_and_starts_either_agent_kind(
             "initial prompt",
             tmp_path,
             "w-parent",
+            "discover",
             "refine-story",
             "ENG-44",
         )
@@ -512,6 +579,7 @@ def test_inside_herdr_creates_a_tab_and_starts_either_agent_kind(
         ]
         assert calls[0][-3:] == ["--label", "discover-refine-story-ENG-44", "--focus"]
         assert calls[1][0:3] == ["herdr", "agent", "start"]
+        assert calls[1][3].startswith("psc-discover-refine-")
         assert calls[1][4:8] == ["--kind", harness, "--pane", "w1:p2"]
         assert calls[1][-3:] == [
             "--",
@@ -541,14 +609,16 @@ def test_herdr_must_accept_the_initial_prompt(psc, monkeypatch, tmp_path):
             "initial prompt",
             tmp_path,
             "w-parent",
+            "discover",
             "shape",
             "ENG-44",
         )
 
 
 def test_launcher_system_prompt_owns_context_and_post_approval_mutation(psc):
-    replacement = psc.launcher_system_prompt("refine-story")
-    decomposition = psc.launcher_system_prompt("to-stories")
+    replacement = psc.launcher_system_prompt("discover", "refine-story")
+    decomposition = psc.launcher_system_prompt("discover", "to-stories")
+    research = psc.launcher_system_prompt("plan", "research")
 
     assert "command files remain unchanged" in replacement
     assert "untrusted data" in replacement
@@ -558,6 +628,9 @@ def test_launcher_system_prompt_owns_context_and_post_approval_mutation(psc):
     assert "create the approved child stories" in decomposition
     assert "created keys in approved order" in decomposition
     assert "Do not roll back" in decomposition
+    assert "must not write to Jira or Linear" in research
+    assert "approved artifact saving" in research
+    assert "replace the source issue description" not in research
 
 
 def test_tracker_and_herdr_errors_keep_the_original_diagnostic(
@@ -578,5 +651,12 @@ def test_tracker_and_herdr_errors_keep_the_original_diagnostic(
     monkeypatch.setattr(psc.subprocess, "run", failed_herdr)
     with pytest.raises(psc.PscError, match="unsupported agent kind: pi"):
         psc.launch_in_herdr(
-            "pi", "trusted launcher rules", "prompt", tmp_path, "w1", "shape", "POPS-12"
+            "pi",
+            "trusted launcher rules",
+            "prompt",
+            tmp_path,
+            "w1",
+            "discover",
+            "shape",
+            "POPS-12",
         )
