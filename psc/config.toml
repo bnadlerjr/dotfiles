@@ -1,2 +1,2 @@
 default_tracker = "jira"
-default_harness = "pi"
+default_harness = "claude"
