@@ -1,14 +1,15 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "attribution": {
-    "commit": "",
-    "pr": ""
-  },
+  "syncClaudeAiSkills": false,
   "env": {
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
     "GIT_CONFIG_COUNT": "1",
     "GIT_CONFIG_KEY_0": "commit.gpgsign",
     "GIT_CONFIG_VALUE_0": "false"
+  },
+  "attribution": {
+    "commit": "",
+    "pr": ""
   },
   "permissions": {
     "allow": [
@@ -324,7 +325,8 @@
   "enabledPlugins": {
     "typescript-lsp@claude-plugins-official": false,
     "worktrunk@worktrunk": true,
-    "plannotator@plannotator": true
+    "plannotator@plannotator": true,
+    "plannotator-run@plannotator": true
   },
   "extraKnownMarketplaces": {
     "worktrunk": {
@@ -342,11 +344,10 @@
   },
   "alwaysThinkingEnabled": true,
   "effortLevel": "high",
-  "syncClaudeAiSkills": false,
+  "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
   "voiceEnabled": false,
   "feedbackSurveyState": {
     "lastShownTime": 1754088826871
-  },
-  "agentPushNotifEnabled": true
+  }
 }
