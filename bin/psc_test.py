@@ -553,7 +553,23 @@ def test_plan_outline_context_requires_design_and_structure(psc):
     assert context["design_artifact"] == design
     assert context["structure_artifact"] == structure
     assert "research_artifacts" not in context
-    assert "mutation" not in context
+    assert context["mutation"] == {
+        "kind": "create-phase-issues-and-annotate-outline",
+        "jira_child_type": "Sub-task",
+        "linear_child_relationship": "sub-issue",
+        "title_source": "phase-title",
+        "description_source": "phase-goal",
+        "copy_to_children": ["labels", "priority", "assignee"],
+        "create_order": "phase-order",
+        "annotation": "prefix-phase-title-with-key",
+        "approval": "outline-approval",
+        "rerun": "create-new-set",
+        "partial_failure": "preserve-created-require-manual-cleanup",
+        "duplicate_detection": False,
+        "rollback": False,
+        "source_comment": False,
+        "save": "after-all-created",
+    }
 
     with pytest.raises(psc.PscError, match="design_artifact"):
         psc.render_launcher_context(
@@ -958,6 +974,46 @@ def test_decomposition_preflight_rejects_non_epic_jira_and_linear_without_team(p
     )
 
 
+@pytest.mark.parametrize("issue_type", ["Story", "bug", "TASK"])
+def test_outline_preflight_accepts_supported_jira_parents(psc, issue_type):
+    psc.validate_workflow_source(
+        "plan",
+        "outline-pull-requests",
+        source_issue(issue_type=issue_type),
+    )
+
+
+@pytest.mark.parametrize("issue_type", ["Epic", "Sub-task", None, "  ", "Incident"])
+def test_outline_preflight_rejects_unsupported_jira_parents(psc, issue_type):
+    with pytest.raises(
+        psc.PscError, match=r"outline-pull-requests.*Jira.*POPS-12.*issue type"
+    ):
+        psc.validate_workflow_source(
+            "plan",
+            "outline-pull-requests",
+            source_issue(issue_type=issue_type),
+        )
+
+
+def test_outline_preflight_accepts_normalized_linear_parent(psc):
+    psc.validate_workflow_source(
+        "plan",
+        "outline-pull-requests",
+        source_issue(tracker="linear", issue_type=None, project=None, team="ENG"),
+    )
+
+
+def test_outline_preflight_rejects_linear_parent_without_team(psc):
+    with pytest.raises(psc.PscError, match=r"outline-pull-requests.*Linear.*team"):
+        psc.validate_workflow_source(
+            "plan",
+            "outline-pull-requests",
+            source_issue(
+                tracker="linear", issue_type=None, project=None, team=None
+            ),
+        )
+
+
 def test_plan_research_requires_the_isolated_worker_helper(psc, monkeypatch):
     monkeypatch.setattr(
         psc.shutil,
@@ -1257,12 +1313,45 @@ def test_launcher_system_prompt_owns_context_and_post_approval_mutation(psc):
     assert 'workflow "outline-pull-requests"' in outline
     assert "design_artifact" in outline
     assert "structure_artifact" in outline
+    assert "exact mutation" in outline
+    assert "Reject missing, extra, or reordered mutation fields" in outline
+    assert "phase-order" in outline
+    assert "outline-approval" in outline
+    assert "preserve-created-require-manual-cleanup" in outline
+    assert "source_issue.issue_type" in outline
+    assert "Story, Bug, or Task" in outline
+    assert "Linear source_issue.team" in outline
+    assert "Before creating any phase issue" in outline
+    assert "one or more phases" in outline
+    assert "ascending phase numbers" in outline
+    assert "non-empty descriptive title and goal" in outline
+    assert "[A-Z][A-Z0-9]*-[0-9]+" in outline
+    assert "validate each returned key before attempting the next phase" in outline
+    assert "annotation validation fails" in outline
+    assert "leave the canonical outline unchanged" in outline
+    assert "report every created key" in outline
     assert "skip only" in outline
     assert "current repository" in outline
-    assert "must not write to Jira or Linear" in outline
-    assert "After outline approval" in outline
+    assert "No tracker write occurs before approval" in outline
+    assert "Jira Sub-task" in outline
+    assert "Linear sub-issue" in outline
+    assert "phase title" in outline
+    assert "phase goal" in outline
+    assert "labels, priority, and assignee" in outline
+    assert "phase order" in outline
+    assert "Stop at the first creation failure" in outline
+    assert "name the failed phase" in outline
+    assert "successful issues were not rolled back" in outline
+    assert "delete the listed issues before rerunning" in outline
+    assert "psc plan outline-pull-requests ISSUE --tracker TRACKER --harness HARNESS" in outline
+    assert "Do not roll back" in outline
+    assert "prefix each phase heading" in outline
+    assert "without another approval" in outline
+    assert "Do not replace the source description" in outline
+    assert "comment on the source" in outline
+    assert "duplicate detection" in outline
     assert "/save-artifact ISSUE outline" in outline
-    assert "preserve the approved outline" in outline
+    assert "preserve the keyed outline" in outline
     for prompt, command, kind_rule in (
         (feature_plan, "/plan-feature", "behavioral TDD"),
         (task_plan, "/plan-task", "substitution test"),
@@ -1356,9 +1445,11 @@ def test_main_loads_structure_artifacts_before_launch(psc, monkeypatch, tmp_path
     assert '"research_artifacts"' in calls[1][1]
 
 
-def test_main_loads_outline_artifacts_before_launch(psc, monkeypatch, tmp_path):
+def test_main_loads_outline_artifacts_before_launch(
+    psc, monkeypatch, tmp_path, capsys
+):
     calls = []
-    issue = source_issue()
+    issue = source_issue(issue_type="Story")
     design = {"path": "POPS-12-work/POPS-12-design.md", "body": "Design\n"}
     structure = {
         "path": "POPS-12-work/POPS-12-structure.md",
@@ -1399,6 +1490,46 @@ def test_main_loads_outline_artifacts_before_launch(psc, monkeypatch, tmp_path):
     assert '"design_artifact"' in calls[1][1]
     assert '"structure_artifact"' in calls[1][1]
     assert '"research_artifacts"' not in calls[1][1]
+    assert capsys.readouterr().err == (
+        "psc: another approved run creates another set of phase issues; "
+        "psc does not detect duplicates\n"
+    )
+
+
+def test_main_rejects_invalid_outline_parent_before_artifacts_or_warning(
+    psc, monkeypatch, tmp_path, capsys
+):
+    calls = []
+    monkeypatch.setattr(psc, "load_config", lambda env: {})
+    monkeypatch.setattr(psc, "resolve_tracker", lambda options, config: "jira")
+    monkeypatch.setattr(psc, "resolve_harness", lambda options, config: "pi")
+    monkeypatch.setattr(psc, "require_runtime_commands", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        psc, "fetch_source_issue", lambda tracker, key: source_issue(issue_type="Epic")
+    )
+    monkeypatch.setattr(
+        psc,
+        "load_outline_artifacts",
+        lambda key, env: calls.append("artifacts"),
+    )
+    monkeypatch.setattr(psc, "launch_workflow", lambda *args: calls.append("launch"))
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(SystemExit):
+        psc.main(
+            [
+                "plan",
+                "outline-pull-requests",
+                "POPS-12",
+                "--tracker",
+                "jira",
+                "--harness",
+                "pi",
+            ]
+        )
+
+    assert calls == []
+    assert "another approved run" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
