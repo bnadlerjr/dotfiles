@@ -1375,6 +1375,50 @@ def test_launcher_system_prompt_owns_context_and_post_approval_mutation(psc):
         psc.launcher_system_prompt("build", "plan", "research")
 
 
+def test_build_plan_launcher_checks_implement_next_phase_compatibility(psc):
+    for command in ("plan-feature", "plan-task"):
+        prompt = psc.launcher_system_prompt("build", "plan", command)
+
+        assert "hold every complete generated or revised plan as a Candidate" in prompt
+        assert "only against the explicit /implement-next-phase plan contract" in prompt
+        assert "one or more ## Phase N: sections" in prompt
+        assert "### Pull Request Description" in prompt
+        assert "exactly one of ### TDD Cycles or ### Steps" in prompt
+        assert "#### Cycle N: or #### Step N: entries" in prompt
+        assert "- [ ] Complete or - [x] Complete" in prompt
+        assert "### Automated Testing with a non-empty **Run:** command" in prompt
+        assert "### Done When with one or more checkboxes" in prompt
+        assert "collect every defect in the complete document" in prompt
+        assert "three hashes to two for an identifiable phase heading" in prompt
+        assert "insert one unchecked Complete checkbox" in prompt
+        assert "place an existing command under **Run:**" in prompt
+        assert "normalize an existing Done When criterion to checkbox syntax" in prompt
+        assert "compare the Corrected plan with the Candidate" in prompt
+        assert "revalidate the complete Corrected plan from the beginning" in prompt
+        assert "compatibility conflict" in prompt
+        assert "Do not present an incompatible plan for ordinary review or save it" in prompt
+        assert "route every review revision through this complete compatibility gate" in prompt
+        assert "Do not inspect, invoke, reproduce, or promise compatibility with wt-ralph-loop" in prompt
+        assert "Do not require issue keys in phase titles" in prompt
+        assert "duplicate or non-ascending phase numbers" in prompt
+        assert "Automated Testing checkbox" in prompt
+
+
+def test_plan_compatibility_gate_is_build_plan_only(psc):
+    for stage, workflow in (
+        ("plan", "research"),
+        ("plan", "interview-me"),
+        ("plan", "structure-solution"),
+        ("plan", "outline-pull-requests"),
+        ("discover", "refine-story"),
+        ("discover", "to-stories"),
+    ):
+        prompt = psc.launcher_system_prompt(stage, workflow)
+
+        assert "explicit /implement-next-phase plan contract" not in prompt
+        assert "complete compatibility gate" not in prompt
+
+
 def test_main_loads_research_before_launching_interview(psc, monkeypatch, tmp_path):
     calls = []
     issue = source_issue()
