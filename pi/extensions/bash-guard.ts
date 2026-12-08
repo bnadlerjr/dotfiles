@@ -1,4 +1,5 @@
 import {
+  isBashToolResult,
   isToolCallEventType,
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
@@ -6,6 +7,7 @@ import {
   classifyBashCommand,
   type BashRisk,
 } from "./bash-guard/policy.ts";
+import { redactBashResult } from "./bash-guard/redaction.ts";
 
 function displayCommand(command: string): string {
   return JSON.stringify(command.slice(0, 240));
@@ -34,6 +36,12 @@ export default function bashGuardExtension(pi: ExtensionAPI): void {
       "Use one simple command per tool call; shell composition and redirection are not allowed. " +
       "High-impact operations may require user approval or be blocked. Do not try to bypass the guard.",
   }));
+
+  pi.on("tool_result", (event) => {
+    if (!isBashToolResult(event)) return undefined;
+
+    return redactBashResult(event.content, event.structuredContent);
+  });
 
   pi.on("tool_call", async (event, ctx) => {
     if (!isToolCallEventType("bash", event)) return undefined;
