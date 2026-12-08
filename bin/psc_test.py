@@ -15,7 +15,9 @@ import pytest
 
 CLI = Path(__file__).parent / "psc"
 sys.path.insert(0, str(CLI.parent))
-INTERVIEW_COMMAND = Path(__file__).parents[1] / "claude" / "commands" / "interview-me.md"
+INTERVIEW_COMMAND = (
+    Path(__file__).parents[1] / "claude" / "commands" / "interview-me.md"
+)
 STRUCTURE_COMMAND = (
     Path(__file__).parents[1] / "claude" / "commands" / "structure-solution.md"
 )
@@ -524,9 +526,7 @@ def test_plan_interview_context_requires_exact_research_records(psc):
             "plan", "interview-me", "pi", source_issue(), [{"path": "x"}]
         )
     with pytest.raises(psc.PscError, match="research_artifacts"):
-        psc.render_launcher_context(
-            "plan", "research", "pi", source_issue(), []
-        )
+        psc.render_launcher_context("plan", "research", "pi", source_issue(), [])
 
 
 def test_plan_structure_context_requires_design_and_research(psc):
@@ -730,13 +730,13 @@ def artifact_text(body="Research body\n"):
     return "---\ntags:\n  - research\nStatus: Active\n---\n" + body
 
 
-def test_research_discovery_returns_empty_without_creating_an_issue_folder(psc, tmp_path):
+def test_research_discovery_returns_empty_without_creating_an_issue_folder(
+    psc, tmp_path
+):
     root = tmp_path / "artifacts"
     root.mkdir()
 
-    assert psc.load_research_artifacts(
-        "POPS-12", {"CLAUDE_DOCS_ROOT": str(root)}
-    ) == []
+    assert psc.load_research_artifacts("POPS-12", {"CLAUDE_DOCS_ROOT": str(root)}) == []
     assert list(root.iterdir()) == []
 
 
@@ -750,9 +750,7 @@ def test_research_discovery_reads_qualified_and_unqualified_artifacts(psc, tmp_p
     (issue_dir / "POPS-12-design.md").write_text(artifact_text("Design\n"))
     (archived / "POPS-12-research-old.md").write_text(artifact_text("Old\n"))
 
-    assert psc.load_research_artifacts(
-        "POPS-12", {"CLAUDE_DOCS_ROOT": str(root)}
-    ) == [
+    assert psc.load_research_artifacts("POPS-12", {"CLAUDE_DOCS_ROOT": str(root)}) == [
         {"path": "POPS-12-work/POPS-12-research-zeta.md", "body": "Zeta\n"},
         {"path": "POPS-12-work/POPS-12-research.md", "body": "Main\n\nMore\n"},
     ]
@@ -766,31 +764,23 @@ def test_research_discovery_rejects_ambiguous_folders_and_malformed_artifacts(
     (root / "POPS-12-two").mkdir()
 
     with pytest.raises(psc.PscError, match="multiple active artifact folders"):
-        psc.load_research_artifacts(
-            "POPS-12", {"CLAUDE_DOCS_ROOT": str(root)}
-        )
+        psc.load_research_artifacts("POPS-12", {"CLAUDE_DOCS_ROOT": str(root)})
 
     (root / "POPS-12-two").rmdir()
     broken = root / "POPS-12-one" / "POPS-12-research.md"
     broken.write_text("no generated frontmatter\n")
     with pytest.raises(psc.PscError, match="POPS-12-research.md.*frontmatter"):
-        psc.load_research_artifacts(
-            "POPS-12", {"CLAUDE_DOCS_ROOT": str(root)}
-        )
+        psc.load_research_artifacts("POPS-12", {"CLAUDE_DOCS_ROOT": str(root)})
 
 
 def test_research_discovery_requires_a_readable_vault(psc, tmp_path):
     missing = tmp_path / "missing"
 
     with pytest.raises(psc.PscError, match="artifact vault does not exist"):
-        psc.load_research_artifacts(
-            "POPS-12", {"CLAUDE_DOCS_ROOT": str(missing)}
-        )
+        psc.load_research_artifacts("POPS-12", {"CLAUDE_DOCS_ROOT": str(missing)})
 
 
-def test_structure_artifacts_include_required_design_and_sorted_research(
-    psc, tmp_path
-):
+def test_structure_artifacts_include_required_design_and_sorted_research(psc, tmp_path):
     root = tmp_path / "artifacts"
     issue_dir = root / "POPS-12-work"
     archived = issue_dir / "archived"
@@ -852,9 +842,7 @@ def test_outline_artifacts_include_required_design_and_structure(psc, tmp_path):
     (issue_dir / "POPS-12-research.md").write_text(artifact_text("Research\n"))
     (archived / "POPS-12-structure.md").write_text(artifact_text("Old\n"))
 
-    assert psc.load_outline_artifacts(
-        "POPS-12", {"CLAUDE_DOCS_ROOT": str(root)}
-    ) == (
+    assert psc.load_outline_artifacts("POPS-12", {"CLAUDE_DOCS_ROOT": str(root)}) == (
         {"path": "POPS-12-work/POPS-12-design.md", "body": "Design\n"},
         {"path": "POPS-12-work/POPS-12-structure.md", "body": "Structure\n"},
     )
@@ -919,16 +907,12 @@ def test_build_plan_artifacts_require_every_canonical_input(psc, tmp_path, missi
             (issue_dir / f"POPS-12-{kind}.md").write_text(
                 artifact_text(f"{kind.title()}\n")
             )
-    (issue_dir / f"POPS-12-{missing}-api.md").write_text(
-        artifact_text("Qualified\n")
-    )
+    (issue_dir / f"POPS-12-{missing}-api.md").write_text(artifact_text("Qualified\n"))
 
     with pytest.raises(
         psc.PscError, match=rf"canonical {missing}.*POPS-12-{missing}.md"
     ):
-        psc.load_build_plan_artifacts(
-            "POPS-12", {"CLAUDE_DOCS_ROOT": str(root)}
-        )
+        psc.load_build_plan_artifacts("POPS-12", {"CLAUDE_DOCS_ROOT": str(root)})
 
 
 def test_initial_prompt_formats_the_selected_shared_command(psc):
@@ -971,25 +955,31 @@ def test_jira_planning_kind_rejects_unsupported_types(psc, issue_type):
         psc.resolve_planning_kind("jira", None, issue)
 
 
-def test_jira_planning_kind_rejects_kind_override(psc):
-    with pytest.raises(psc.PscError, match=r"Jira.*POPS-12.*--kind"):
-        psc.resolve_planning_kind(
-            "jira", "feature", source_issue(issue_type="Story")
-        )
+@pytest.mark.parametrize(
+    ("issue_type", "requested", "expected"),
+    [("Task", "feature", "feature"), ("Story", "task", "task")],
+)
+def test_jira_planning_kind_override_wins_over_issue_type(
+    psc, issue_type, requested, expected
+):
+    issue = source_issue(issue_type=issue_type)
+
+    assert psc.resolve_planning_kind("jira", requested, issue) == expected
+
+
+def test_jira_planning_kind_override_still_rejects_unsupported_types(psc):
+    with pytest.raises(psc.PscError, match=r"Jira.*POPS-12.*issue type"):
+        psc.resolve_planning_kind("jira", "feature", source_issue(issue_type="Epic"))
 
 
 @pytest.mark.parametrize("kind", ["feature", "task"])
 def test_linear_planning_kind_requires_and_returns_requested_kind(psc, kind):
-    issue = source_issue(
-        tracker="linear", issue_type=None, project=None, team="ENG"
-    )
+    issue = source_issue(tracker="linear", issue_type=None, project=None, team="ENG")
 
     assert psc.resolve_planning_kind("linear", kind, issue) == kind
 
     with pytest.raises(psc.PscError, match=r"Linear.*ENG-44.*--kind"):
-        psc.resolve_planning_kind(
-            "linear", None, {**issue, "key": "ENG-44"}
-        )
+        psc.resolve_planning_kind("linear", None, {**issue, "key": "ENG-44"})
 
 
 def test_decomposition_preflight_rejects_non_epic_jira_and_linear_without_team(psc):
@@ -1005,12 +995,8 @@ def test_decomposition_preflight_rejects_non_epic_jira_and_linear_without_team(p
         )
 
     psc.validate_workflow_source("discover", "to-stories", source_issue())
-    psc.validate_workflow_source(
-        "discover", "shape", source_issue(issue_type="Story")
-    )
-    psc.validate_workflow_source(
-        "plan", "research", source_issue(issue_type="Story")
-    )
+    psc.validate_workflow_source("discover", "shape", source_issue(issue_type="Story"))
+    psc.validate_workflow_source("plan", "research", source_issue(issue_type="Story"))
 
 
 @pytest.mark.parametrize("issue_type", ["Story", "bug", "TASK"])
@@ -1047,9 +1033,7 @@ def test_outline_preflight_rejects_linear_parent_without_team(psc):
         psc.validate_workflow_source(
             "plan",
             "outline-pull-requests",
-            source_issue(
-                tracker="linear", issue_type=None, project=None, team=None
-            ),
+            source_issue(tracker="linear", issue_type=None, project=None, team=None),
         )
 
 
@@ -1393,7 +1377,10 @@ def test_launcher_system_prompt_owns_context_and_post_approval_mutation(psc):
     assert "name the failed phase" in outline
     assert "successful issues were not rolled back" in outline
     assert "delete the listed issues before rerunning" in outline
-    assert "psc plan outline-pull-requests ISSUE --tracker TRACKER --harness HARNESS" in outline
+    assert (
+        "psc plan outline-pull-requests ISSUE --tracker TRACKER --harness HARNESS"
+        in outline
+    )
     assert "Do not roll back" in outline
     assert "prefix each phase heading" in outline
     assert "without another approval" in outline
@@ -1446,9 +1433,18 @@ def test_build_plan_launcher_checks_implement_next_phase_compatibility(psc):
         assert "compare the Corrected plan with the Candidate" in prompt
         assert "revalidate the complete Corrected plan from the beginning" in prompt
         assert "compatibility conflict" in prompt
-        assert "Do not present an incompatible plan for ordinary review or save it" in prompt
-        assert "route every review revision through this complete compatibility gate" in prompt
-        assert "Do not inspect, invoke, reproduce, or promise compatibility with wt-ralph-loop" in prompt
+        assert (
+            "Do not present an incompatible plan for ordinary review or save it"
+            in prompt
+        )
+        assert (
+            "route every review revision through this complete compatibility gate"
+            in prompt
+        )
+        assert (
+            "Do not inspect, invoke, reproduce, or promise compatibility with wt-ralph-loop"
+            in prompt
+        )
         assert "Do not require issue keys in phase titles" in prompt
         assert "duplicate or non-ascending phase numbers" in prompt
         assert "Automated Testing checkbox" in prompt
@@ -1468,7 +1464,9 @@ def test_build_plan_launcher_coordinates_reviewed_plan_sets(psc):
         assert "Phase issue and Depends On" in prompt
         assert "### Implementation State" in prompt
         assert "immediately after each phase's ### Overview" in prompt
-        assert "exactly **Branch:** Pending and **Draft pull request:** Pending" in prompt
+        assert (
+            "exactly **Branch:** Pending and **Draft pull request:** Pending" in prompt
+        )
         assert "no duplicate state sections or fields" in prompt
         assert "exact Implementation State shape and placement" in prompt
         assert "complete plan set as one unit" in prompt
@@ -1516,7 +1514,9 @@ def test_main_loads_research_before_launching_interview(psc, monkeypatch, tmp_pa
     )
     monkeypatch.chdir(tmp_path)
 
-    psc.main(["plan", "interview-me", "POPS-12", "--tracker", "jira", "--harness", "pi"])
+    psc.main(
+        ["plan", "interview-me", "POPS-12", "--tracker", "jira", "--harness", "pi"]
+    )
 
     assert calls[0] == ("research", "POPS-12")
     assert calls[1][0] == "launch"
@@ -1564,9 +1564,7 @@ def test_main_loads_structure_artifacts_before_launch(psc, monkeypatch, tmp_path
     assert '"research_artifacts"' in calls[1][1]
 
 
-def test_main_loads_outline_artifacts_before_launch(
-    psc, monkeypatch, tmp_path, capsys
-):
+def test_main_loads_outline_artifacts_before_launch(psc, monkeypatch, tmp_path, capsys):
     calls = []
     issue = source_issue(issue_type="Story")
     design = {"path": "POPS-12-work/POPS-12-design.md", "body": "Design\n"}
@@ -1763,10 +1761,10 @@ def test_next_phase_resolves_plan_repository_base_and_executes_wt_issue(
     monkeypatch.setattr(
         psc,
         "exec_wt_issue",
-        lambda tracker, harness, base, selected, cwd: calls.append(
-            (tracker, harness, base, selected.key, cwd)
-        )
-        or (_ for _ in ()).throw(SystemExit(0)),
+        lambda tracker, harness, base, selected, cwd: (
+            calls.append((tracker, harness, base, selected.key, cwd))
+            or (_ for _ in ()).throw(SystemExit(0))
+        ),
     )
     monkeypatch.chdir(tmp_path)
 
@@ -1797,10 +1795,10 @@ def test_preserved_work_reports_worktree_and_manual_continuation(
     )
     plan_set = SimpleNamespace(phases={"API-101": phase})
     monkeypatch.setattr(psc, "phase_status", lambda value: psc.PhaseStatus.IN_PROGRESS)
+
     def fake_run(command, **kwargs):
         output = (
-            "worktree /tmp/API-101\nHEAD abc\n"
-            "branch refs/heads/feature/API-101-work\n"
+            "worktree /tmp/API-101\nHEAD abc\nbranch refs/heads/feature/API-101-work\n"
             if command[:3] == ["git", "worktree", "list"]
             else ""
         )
@@ -1901,7 +1899,9 @@ def test_launched_preserved_work_does_not_recommend_rerunning_command(
 def test_current_repository_and_phase_base_resolution(psc, monkeypatch, tmp_path):
     def fake_run(command, **kwargs):
         if command[:3] == ["git", "remote", "get-url"]:
-            return subprocess.CompletedProcess(command, 0, "git@github.com:acme/api.git\n", "")
+            return subprocess.CompletedProcess(
+                command, 0, "git@github.com:acme/api.git\n", ""
+            )
         if command[:3] == ["git", "branch", "--show-current"]:
             return subprocess.CompletedProcess(command, 0, "feature/base\n", "")
         if command[:3] == ["git", "show-ref", "--verify"]:
@@ -1914,7 +1914,9 @@ def test_current_repository_and_phase_base_resolution(psc, monkeypatch, tmp_path
         repository="acme/api",
         state=SimpleNamespace(branch="feature/API-100-work"),
     )
-    selected = SimpleNamespace(key="API-101", repository="acme/api", dependency="API-100")
+    selected = SimpleNamespace(
+        key="API-101", repository="acme/api", dependency="API-100"
+    )
     plan_set = SimpleNamespace(phases={"API-100": predecessor})
 
     assert psc.current_repository(tmp_path) == "acme/api"
@@ -1941,9 +1943,7 @@ def test_main_rejects_planning_kind_before_artifact_loading_or_launch(
         "load_build_plan_artifacts",
         lambda key, env: calls.append("artifacts"),
     )
-    monkeypatch.setattr(
-        psc, "launch_workflow", lambda *args: calls.append("launch")
-    )
+    monkeypatch.setattr(psc, "launch_workflow", lambda *args: calls.append("launch"))
     monkeypatch.chdir(tmp_path)
 
     with pytest.raises(SystemExit):

@@ -453,8 +453,6 @@ def resolve_planning_kind(
         if requested_kind is None:
             raise PscError(f"Linear issue {key} requires --kind feature or task")
         return requested_kind
-    if requested_kind is not None:
-        raise PscError(f"Jira issue {key} uses its issue type; do not pass --kind")
     issue_type = issue.get("issue_type")
     normalized_type = issue_type.strip().lower() if isinstance(issue_type, str) else ""
     planning_kind = JIRA_PLANNING_KINDS.get(normalized_type)
@@ -463,7 +461,7 @@ def resolve_planning_kind(
         raise PscError(
             f"Jira issue {key} has unsupported issue type {display_type!r}"
         )
-    return planning_kind
+    return requested_kind or planning_kind
 
 
 def validate_workflow_source(
