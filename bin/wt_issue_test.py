@@ -207,3 +207,68 @@ def test_harness_commands_do_not_run_audit_tests(monkeypatch, tmp_path):
     assert calls[1][0][0] == "pi"
     assert all("--phase API-101" in command[-1] for command, _ in calls)
     assert all("audit-tests" not in " ".join(command) for command, _ in calls)
+
+
+def test_create_worktree_streams_worktrunk_stderr_and_parses_json(monkeypatch, tmp_path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        if command[:2] == ["git", "show-ref"]:
+            return wt_issue.subprocess.CompletedProcess(command, 1)
+        if command[0] == "wt":
+            return wt_issue.subprocess.CompletedProcess(
+                command, 0, json.dumps({"path": str(worktree)}), None
+            )
+        return wt_issue.subprocess.CompletedProcess(command, 0, "feature/API-101-x\n", "")
+
+    monkeypatch.setattr(wt_issue.subprocess, "run", fake_run)
+
+    assert wt_issue.create_worktree("feature/API-101-x", "main", tmp_path) == worktree
+    wt_kwargs = next(kwargs for command, kwargs in calls if command[0] == "wt")
+    assert wt_kwargs["stdout"] is wt_issue.subprocess.PIPE
+    assert "stderr" not in wt_kwargs and "capture_output" not in wt_kwargs
+
+
+def test_create_worktree_failure_reports_status_when_stderr_was_streamed(monkeypatch, tmp_path):
+    def fake_run(command, **kwargs):
+        if command[:2] == ["git", "show-ref"]:
+            return wt_issue.subprocess.CompletedProcess(command, 1)
+        return wt_issue.subprocess.CompletedProcess(command, 3, "", None)
+
+    monkeypatch.setattr(wt_issue.subprocess, "run", fake_run)
+
+    with pytest.raises(wt_issue.IssueError, match="wt switch --create failed: status 3"):
+        wt_issue.create_worktree("feature/API-101-x", "main", tmp_path)
+
+
+def test_run_announces_each_step_on_stderr(monkeypatch, tmp_path, capsys):
+    plan = tmp_path / "API-1-plan.md"
+    plan.write_text("plan")
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+
+    monkeypatch.setattr(wt_issue, "preflight", lambda launch, cwd: None)
+    monkeypatch.setattr(wt_issue, "fetch_issue_title", lambda tracker, key: "Build API")
+    monkeypatch.setattr(wt_issue, "create_worktree", lambda branch, base, cwd: worktree)
+    monkeypatch.setattr(wt_issue, "update_implementation_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(wt_issue, "register_with_machete", lambda *args: None)
+    monkeypatch.setattr(wt_issue, "run_harness", lambda *args: 0)
+    monkeypatch.setattr(
+        wt_issue, "find_draft_pull_request", lambda *args: "https://github.com/acme/api/pull/1"
+    )
+
+    wt_issue.run(wt_issue.IssueLaunch("jira", "claude", "main", "API-101", plan), tmp_path)
+
+    captured = capsys.readouterr()
+    assert captured.out == "https://github.com/acme/api/pull/1\n"
+    assert captured.err.splitlines() == [
+        "wt issue: fetching API-101 title from jira",
+        "wt issue: creating worktree feature/API-101-build-api from main "
+        "(pre-start hooks can take several minutes)",
+        "wt issue: registering feature/API-101-build-api with git-machete",
+        "wt issue: launching claude for API-101",
+        "wt issue: looking up the draft pull request for feature/API-101-build-api",
+    ]

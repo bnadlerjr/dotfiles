@@ -68,19 +68,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _run_json(command: list[str], cwd: Path) -> object:
+def _step(message: str) -> None:
+    print(f"wt issue: {message}", file=sys.stderr, flush=True)
+
+
+def _run_json(command: list[str], cwd: Path, *, show_stderr: bool = False) -> object:
+    # show_stderr lets slow commands report progress live; only stdout carries JSON.
+    output = {"stdout": subprocess.PIPE} if show_stderr else {"capture_output": True}
     try:
-        result = subprocess.run(
-            command,
-            cwd=cwd,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
+        result = subprocess.run(command, cwd=cwd, text=True, check=False, **output)
     except OSError as error:
         raise IssueError(f"cannot start {command[0]}: {error}") from error
     if result.returncode != 0:
-        detail = result.stderr.strip() or f"status {result.returncode}"
+        detail = (result.stderr or "").strip() or f"status {result.returncode}"
         raise IssueError(f"{' '.join(command[:3])} failed: {detail}")
     try:
         return json.loads(result.stdout)
@@ -220,6 +220,7 @@ def create_worktree(branch: str, base: str, cwd: Path) -> Path:
             "json",
         ],
         cwd,
+        show_stderr=True,
     )
     if not isinstance(payload, dict) or not isinstance(payload.get("path"), str):
         raise IssueError("Worktrunk did not return the created worktree path")
@@ -280,16 +281,24 @@ def find_draft_pull_request(branch: str, worktree: Path) -> str:
 
 def run(launch: IssueLaunch, cwd: Path) -> int:
     preflight(launch, cwd)
+    _step(f"fetching {launch.issue} title from {launch.tracker}")
     title = fetch_issue_title(launch.tracker, launch.issue)
     branch = feature_branch(launch.issue, title)
+    _step(
+        f"creating worktree {branch} from {launch.base} "
+        "(pre-start hooks can take several minutes)"
+    )
     worktree = create_worktree(branch, launch.base, cwd)
     update_implementation_state(launch.plan_file, launch.issue, branch=branch)
+    _step(f"registering {branch} with git-machete")
     register_with_machete(branch, launch.base, worktree)
+    _step(f"launching {launch.harness} for {launch.issue}")
     status = run_harness(
         launch.harness, launch.plan_file.resolve(), launch.issue, worktree
     )
     if status != 0:
         raise IssueError(f"{launch.harness} harness exited with status {status}")
+    _step(f"looking up the draft pull request for {branch}")
     pull_request = find_draft_pull_request(branch, worktree)
     update_implementation_state(
         launch.plan_file,

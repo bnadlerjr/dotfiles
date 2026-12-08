@@ -2052,3 +2052,21 @@ def test_build_plan_launcher_requires_running_the_plan_check(psc):
 
         assert "psc build plan <ISSUE> --check <PLAN_FILE>..." in prompt
         assert "psc build plan <ISSUE> --check against the saved plan set" in prompt
+
+
+def test_exec_wt_issue_announces_the_handoff_before_exec(psc, monkeypatch, tmp_path, capsys):
+    phase = SimpleNamespace(key="API-101", plan_path=tmp_path / "API-1-plan.md")
+
+    def fake_execvp(program, command):
+        raise RuntimeError("exec called")
+
+    monkeypatch.setattr(psc.os, "execvp", fake_execvp)
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(RuntimeError, match="exec called"):
+        psc.exec_wt_issue("jira", "claude", "main", phase, tmp_path)
+
+    assert capsys.readouterr().err == (
+        "psc: handing API-101 to wt issue (base main); "
+        "it creates the worktree, runs its setup hooks, then launches claude\n"
+    )

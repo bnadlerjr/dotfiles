@@ -1328,6 +1328,12 @@ def exec_wt_issue(
         selected.key,
         str(selected.plan_path.resolve()),
     ]
+    print(
+        f"psc: handing {selected.key} to wt issue (base {base}); "
+        f"it creates the worktree, runs its setup hooks, then launches {harness}",
+        file=sys.stderr,
+        flush=True,
+    )
     os.chdir(cwd)
     try:
         os.execvp("wt", command)
