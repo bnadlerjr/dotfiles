@@ -1,6 +1,6 @@
 ---
 description: Implement and commit the next phase of a plan, then open a draft pull request
-argument-hint: "<plan-file-path>"
+argument-hint: "<plan-file-path> [--phase PHASE-ISSUE]"
 ---
 
 # Implement Next Phase
@@ -11,11 +11,22 @@ Implement exactly one phase from a `plan-feature` or `plan-task` implementation 
 
 ## Input
 
-Treat `$ARGUMENTS` as the path to the plan file.
+Accept either of these forms:
 
-If it is empty, stop and respond:
+```text
+/implement-next-phase <plan-file-path>
+/implement-next-phase <plan-file-path> --phase <PHASE-ISSUE>
+```
 
-`Usage: /implement-next-phase <plan-file-path>`
+When `$ARGUMENTS` ends with ` --phase <PHASE-ISSUE>`, treat the preceding text as
+the plan path and normalize the Phase issue key to uppercase. Require the key to
+match `[A-Z][A-Z0-9]*-[0-9]+`. Otherwise, treat all of `$ARGUMENTS` as the plan
+path and leave the Phase issue selector absent. This preserves paths containing
+spaces for the existing one-argument form.
+
+If the plan path is empty or the optional selector is malformed, stop and respond:
+
+`Usage: /implement-next-phase <plan-file-path> [--phase PHASE-ISSUE]`
 
 Read the file fully. Stop if it does not exist or is not a regular file.
 
@@ -56,12 +67,21 @@ Do not create or switch branches during preflight.
 
 ## Select the phase
 
-Scan phases in document order. Select the first phase containing an unchecked TDD,
-step, automated-testing, or done-criteria checkbox. A partially completed phase
-remains the next phase.
+When a Phase issue selector is present, require exactly one phase heading whose
+text after `## Phase N:` starts with that key followed by whitespace. Select that
+phase only when it contains an unchecked TDD, step, automated-testing, or
+done-criteria checkbox. Stop with a specific diagnostic when the key is absent,
+duplicated, or already complete. Never fall back to document order after a selector
+was supplied.
 
-If no phase has an unchecked required checkbox, stop and respond that the plan has
-no next phase. Do not modify the plan, commit, push, or create a pull request.
+When no Phase issue selector is present, preserve the existing behavior: scan phases
+in document order and select the first phase containing an unchecked TDD, step,
+automated-testing, or done-criteria checkbox. A partially completed phase remains
+the next phase.
+
+If no selectable phase has an unchecked required checkbox, stop and respond that the
+plan has no next phase. Do not modify the plan, commit, push, or create a pull
+request.
 
 Hold the selected phase's boundaries in memory. Never implement, verify, or update a
 later phase during this invocation, even when the selected phase unblocks it.

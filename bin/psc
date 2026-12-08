@@ -21,6 +21,17 @@ from pathlib import Path
 from typing import Any, NoReturn
 from uuid import uuid4
 
+from psc_plan_set import (
+    PhaseStatus,
+    PlanPhase,
+    PlanSet,
+    PlanSetError,
+    github_repository,
+    load_plan_set,
+    phase_status,
+    select_phase,
+)
+
 TRACKERS = ("jira", "linear")
 HARNESSES = ("pi", "claude")
 PLANNING_KINDS = ("feature", "task")
@@ -59,6 +70,7 @@ class CliOptions(argparse.Namespace):
     tracker: str | None
     harness: str | None
     kind: str | None
+    phase: str | None
 
 
 def issue_key(value: str) -> str:
@@ -123,6 +135,13 @@ def parse_args(argv: Sequence[str]) -> CliOptions:
     build_plan.add_argument("--tracker", choices=TRACKERS)
     build_plan.add_argument("--harness", choices=HARNESSES)
     build_plan.add_argument("--kind", choices=PLANNING_KINDS)
+    next_phase = build_workflows.add_parser(
+        "next-phase", help="implement one dependency-ready phase"
+    )
+    next_phase.add_argument("issue", type=issue_key)
+    next_phase.add_argument("--phase", type=issue_key)
+    next_phase.add_argument("--tracker", choices=TRACKERS)
+    next_phase.add_argument("--harness", choices=HARNESSES)
     return parser.parse_args(list(argv), namespace=CliOptions())
 
 
@@ -172,9 +191,17 @@ def resolve_harness(options: CliOptions, config: Mapping[str, str]) -> str:
 
 
 def require_runtime_commands(
-    tracker: str, harness: str, in_herdr: bool, research: bool = False
+    tracker: str,
+    harness: str,
+    in_herdr: bool,
+    research: bool = False,
+    next_phase: bool = False,
 ) -> None:
-    required = ["jira" if tracker == "jira" else "npx", harness]
+    required = ["jira" if tracker == "jira" else "npx"]
+    if next_phase:
+        required.append("git")
+    else:
+        required.append(harness)
     if research:
         required.append("psc-research-worker")
     if in_herdr:
@@ -788,11 +815,27 @@ def launcher_system_prompt(
             "order. The launcher must skip only the command's normal requirement for "
             "exactly three path arguments and its file-read step; treat the supplied "
             f"bodies as the already-read inputs and {kind_rule}. Preserve conflict "
-            "handling and every later planning rule. Inspect the current repository "
-            "for paths, symbols, test coverage, commands, CI conventions, and "
-            "feasibility. This workflow must not write to Jira or Linear. After the "
-            "planner emits a complete plan, hold every complete generated or revised "
-            "plan as a Candidate before review. Validate the complete Candidate only "
+            "handling and every later planning rule. Treat the launch directory as the "
+            "workspace root. Inspect it when it is a Git repository or worktree and "
+            "inspect only its direct child directories that are Git repositories or "
+            "worktrees; never recurse farther. Resolve each candidate to canonical "
+            "owner/repo identity, select the relevant repositories from the approved "
+            "artifacts and repository evidence, and show the selected set in review. "
+            "Assign every approved outline phase to exactly one repository. If one phase "
+            "requires several repositories, stop with a planning conflict requiring "
+            "separate outline phases and Phase issues. Partition the outline without "
+            "omission, duplication, reordering, or boundary changes, then apply the "
+            "unchanged planner once per repository partition while keeping complete "
+            "cross-plan dependency context. This workflow must not write to Jira or "
+            "Linear. After the planner emits each complete plan, add exactly one reviewed "
+            "**Repository:** owner/repo field, replace its dependency table with exactly "
+            "Phase issue and Depends On columns using explicit Phase issue keys and zero "
+            "or one predecessor. Add exactly one ### Implementation State section "
+            "immediately after each phase's ### Overview and before TDD Cycles or Steps, "
+            "containing exactly **Branch:** Pending and **Draft pull request:** Pending "
+            "with no duplicate state sections or fields, and "
+            "hold every complete generated or revised plan as a Candidate before review. "
+            "Validate each complete Candidate only "
             "against the explicit /implement-next-phase plan contract: require one or "
             "more ## Phase N: sections; in every phase require ### Pull Request "
             "Description, exactly one of ### TDD Cycles or ### Steps with one or more "
@@ -824,18 +867,31 @@ def launcher_system_prompt(
             "or any correction that changes behavior, scope, ordering, verification, or "
             "pull request text. Do not present an incompatible plan for ordinary review "
             "or save it. Do not inspect, invoke, reproduce, or promise compatibility with "
-            "wt-ralph-loop. Do not require issue keys in phase titles, reject duplicate or "
-            "non-ascending phase numbers, require exactly one completion checkbox per "
-            "item, or require an Automated Testing checkbox. Once the complete plan is "
-            "Compatible, present the exact full plan through the running-human-review-loops "
-            "workflow with revise, approve, and stop dispositions. On revise, route every "
-            "review revision through this complete compatibility gate before re-presenting "
-            "it. Save only an explicitly approved document exactly as the "
-            "canonical unqualified plan artifact using source_issue.tracker context. "
-            "Preserve the original Created date when replacing it. If saving fails, "
-            "preserve the approved plan, report the original diagnostic, do not "
-            "request approval again, and give the exact retry command "
-            "/save-artifact ISSUE plan. Never switch to the other planner after a "
+            "wt-ralph-loop. Do not require issue keys in phase titles while applying the "
+            "compatibility gate, but the plan-set coordinator must prefix every persisted phase "
+            "title with its Phase issue key. Do not reject duplicate or non-ascending "
+            "phase numbers or require exactly one completion checkbox per "
+            "item, or require an Automated Testing checkbox. Once every plan is "
+            "Compatible, validate the complete plan set as one unit: unique Phase issue "
+            "keys, exactly one dependency row per phase, existing zero-or-one dependency "
+            "targets, no self-edge or cycle, exact Implementation State shape and "
+            "placement in every phase, one repository per plan, and no mixed "
+            "unqualified and qualified membership. Present the complete plan set as one "
+            "unit through the running-human-review-loops workflow with revise, approve, "
+            "and stop dispositions. On revise, route every review revision through this "
+            "complete compatibility gate for each plan and the set validation gate before "
+            "re-presenting it. One plan must use one unqualified plan artifact. Several plans must be "
+            "all plans qualified with distinct kebab-case labels and no unqualified plan. "
+            "Approval authorizes exact-set reconciliation using source_issue.tracker "
+            "context: preflight every save and removal, run each save from its matching "
+            "repository context so managed frontmatter agrees, preserve Created on matching "
+            "replacements, add new members, and remove stale plan files absent from the "
+            "approved set. If persistence partially fails, preserve approval, preserve "
+            "the approved plan set, and preserve every "
+            "successful operation, report the original diagnostic and exact remaining "
+            "save and removal operations, including /save-artifact ISSUE plan for an "
+            "unqualified retry, retry without another review when possible, "
+            "and never roll back or replan. Never switch to the other planner after a "
             "planning conflict."
         )
     if (stage, workflow) == ("plan", "research"):
@@ -1094,6 +1150,176 @@ def launch_workflow(
     exec_interactive_harness(harness, system_prompt, prompt, cwd)
 
 
+def current_repository(cwd: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as error:
+        raise PscError(f"cannot read current repository: {error}") from error
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"status {result.returncode}"
+        raise PscError(f"cannot read current repository: {detail}")
+    remote = result.stdout.strip()
+    repository = github_repository(remote)
+    if repository is None:
+        raise PscError(f"unsupported origin remote: {remote}")
+    return repository
+
+
+def current_branch(cwd: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "branch", "--show-current"],
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as error:
+        raise PscError(f"cannot read current branch: {error}") from error
+    branch = result.stdout.strip()
+    if result.returncode != 0 or not branch:
+        raise PscError("next-phase requires a non-detached current branch")
+    return branch
+
+
+def preserved_work_diagnostic(plan_set: PlanSet, cwd: Path) -> str | None:
+    unfinished = [
+        phase
+        for phase in plan_set.phases.values()
+        if phase_status(phase) in {PhaseStatus.IN_PROGRESS, PhaseStatus.LAUNCHED}
+    ]
+    if not unfinished:
+        return None
+    phase = unfinished[0]
+    branch = phase.state.branch
+    assert branch is not None
+    result = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=cwd,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    worktree = None
+    if result.returncode == 0:
+        current_path = None
+        for line in result.stdout.splitlines():
+            if line.startswith("worktree "):
+                current_path = line.removeprefix("worktree ")
+            elif line == f"branch refs/heads/{branch}" and current_path is not None:
+                worktree = current_path
+                break
+    location = worktree or f"the worktree for branch {branch!r}"
+    worktree_is_clean = False
+    branch_is_managed = False
+    if worktree is not None:
+        managed_result = subprocess.run(
+            ["git", "machete", "is-managed", branch],
+            cwd=Path(worktree),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        branch_is_managed = managed_result.returncode == 0
+        status_result = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=Path(worktree),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        worktree_is_clean = (
+            status_result.returncode == 0 and not status_result.stdout.strip()
+        )
+    status = phase_status(phase)
+    if status is PhaseStatus.LAUNCHED:
+        continuation = (
+            "inspect the existing draft pull request and finish the remaining checks "
+            "and plan checkboxes manually; do not rerun /implement-next-phase"
+        )
+    elif not branch_is_managed:
+        continuation = (
+            "register the preserved branch onto its intended base with git machete "
+            "before continuing manually; do not rerun /implement-next-phase yet"
+        )
+    elif phase.required_checkboxes_complete:
+        continuation = "finish the push or draft pull request manually"
+    elif worktree_is_clean:
+        continuation = (
+            f"continue /implement-next-phase {phase.plan_path.resolve()} "
+            f"--phase {phase.key} there"
+        )
+    else:
+        continuation = (
+            "inspect and continue the preserved changes manually; rerun "
+            "/implement-next-phase only after the worktree is clean"
+        )
+    return (
+        f"phase {phase.key} has preserved unfinished work in {location}; "
+        f"{continuation}. PSC will not relaunch it automatically"
+    )
+
+
+def resolve_phase_base(
+    selected: PlanPhase,
+    plan_set: PlanSet,
+    branch: str,
+    cwd: Path,
+) -> str:
+    if selected.dependency is None:
+        return branch
+    predecessor = plan_set.phases[selected.dependency]
+    if predecessor.repository != selected.repository:
+        return branch
+    base = predecessor.state.branch
+    if base is None:
+        raise PscError(
+            f"same-repository predecessor {predecessor.key} has no implementation branch"
+        )
+    result = subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{base}"],
+        cwd=cwd,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise PscError(
+            f"recorded predecessor branch {base!r} for {predecessor.key} is not local"
+        )
+    return base
+
+
+def exec_wt_issue(
+    tracker: str,
+    harness: str,
+    base: str,
+    selected: PlanPhase,
+    cwd: Path,
+) -> NoReturn:
+    command = [
+        "wt",
+        "issue",
+        "--tracker",
+        tracker,
+        "--harness",
+        harness,
+        "--base",
+        base,
+        selected.key,
+        str(selected.plan_path.resolve()),
+    ]
+    os.chdir(cwd)
+    try:
+        os.execvp("wt", command)
+    except OSError as error:
+        raise PscError(f"cannot start wt issue: {error}") from error
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     try:
         options = parse_args(sys.argv[1:] if argv is None else argv)
@@ -1103,14 +1329,29 @@ def main(argv: Sequence[str] | None = None) -> None:
         in_herdr = os.environ.get("HERDR_ENV") == "1" and bool(
             os.environ.get("HERDR_WORKSPACE_ID")
         )
+        is_next_phase = (options.stage, options.workflow) == ("build", "next-phase")
         require_runtime_commands(
             tracker,
             harness,
-            in_herdr,
+            in_herdr and not is_next_phase,
             research=(options.stage, options.workflow) == ("plan", "research"),
+            next_phase=is_next_phase,
         )
         issue = fetch_source_issue(tracker, options.issue)
         validate_workflow_source(options.stage, options.workflow, issue)
+        if is_next_phase:
+            try:
+                plan_set = load_plan_set(options.issue, os.environ)
+                repository = current_repository(Path.cwd())
+                preserved = preserved_work_diagnostic(plan_set, Path.cwd())
+                if preserved is not None:
+                    raise PscError(preserved)
+                selected = select_phase(plan_set, options.phase, repository)
+            except PlanSetError as error:
+                raise PscError(str(error)) from error
+            branch = current_branch(Path.cwd())
+            base = resolve_phase_base(selected, plan_set, branch, Path.cwd())
+            exec_wt_issue(tracker, harness, base, selected, Path.cwd())
         planning_kind = None
         if (options.stage, options.workflow) == ("build", "plan"):
             planning_kind = resolve_planning_kind(tracker, options.kind, issue)

@@ -6,6 +6,7 @@ Run with: uv run --with pytest pytest bin/psc_test.py
 import importlib.util
 import json
 import subprocess
+import sys
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 CLI = Path(__file__).parent / "psc"
+sys.path.insert(0, str(CLI.parent))
 INTERVIEW_COMMAND = Path(__file__).parents[1] / "claude" / "commands" / "interview-me.md"
 STRUCTURE_COMMAND = (
     Path(__file__).parents[1] / "claude" / "commands" / "structure-solution.md"
@@ -167,6 +169,43 @@ def test_discover_and_plan_commands_parse_with_stage_and_workflow(psc):
         build.harness,
         build.kind,
     ) == ("build", "plan", "ENG-44", "linear", "claude", "feature")
+
+
+def test_implement_next_phase_has_backward_compatible_phase_selector():
+    command = (
+        Path(__file__).parents[1] / "claude" / "commands" / "implement-next-phase.md"
+    ).read_text()
+
+    assert "/implement-next-phase <plan-file-path>" in command
+    assert "/implement-next-phase <plan-file-path> --phase <PHASE-ISSUE>" in command
+    assert "leave the Phase issue selector absent" in command
+    assert "require exactly one phase heading" in command
+    assert "Never fall back to document order after a selector" in command
+
+
+def test_build_next_phase_parses_optional_phase_selector(psc):
+    options = psc.parse_args(
+        [
+            "build",
+            "next-phase",
+            "api-1",
+            "--phase",
+            "web-202",
+            "--tracker",
+            "linear",
+            "--harness",
+            "pi",
+        ]
+    )
+
+    assert (
+        options.stage,
+        options.workflow,
+        options.issue,
+        options.phase,
+        options.tracker,
+        options.harness,
+    ) == ("build", "next-phase", "API-1", "WEB-202", "linear", "pi")
 
 
 def test_build_plan_kind_is_optional_and_rejects_unknown_values(psc):
@@ -1035,6 +1074,17 @@ def test_plan_interview_does_not_require_the_research_worker(psc, monkeypatch):
     psc.require_runtime_commands("jira", "pi", False)
 
 
+def test_next_phase_defers_launch_only_command_checks_to_wt_issue(psc, monkeypatch):
+    missing = {"claude", "gh", "wt"}
+    monkeypatch.setattr(
+        psc.shutil,
+        "which",
+        lambda command: None if command in missing else f"/bin/{command}",
+    )
+
+    psc.require_runtime_commands("jira", "claude", False, next_phase=True)
+
+
 def test_herdr_agent_kind_is_checked_before_tracker_fetch(psc, monkeypatch):
     monkeypatch.setattr(psc.shutil, "which", lambda command: f"/bin/{command}")
 
@@ -1404,6 +1454,31 @@ def test_build_plan_launcher_checks_implement_next_phase_compatibility(psc):
         assert "Automated Testing checkbox" in prompt
 
 
+def test_build_plan_launcher_coordinates_reviewed_plan_sets(psc):
+    for command in ("plan-feature", "plan-task"):
+        prompt = psc.launcher_system_prompt("build", "plan", command)
+
+        assert "workspace root" in prompt
+        assert "direct child" in prompt
+        assert "canonical owner/repo" in prompt
+        assert "exactly one repository" in prompt
+        assert "planning conflict" in prompt
+        assert "unchanged planner once per repository partition" in prompt
+        assert "**Repository:** owner/repo" in prompt
+        assert "Phase issue and Depends On" in prompt
+        assert "### Implementation State" in prompt
+        assert "immediately after each phase's ### Overview" in prompt
+        assert "exactly **Branch:** Pending and **Draft pull request:** Pending" in prompt
+        assert "no duplicate state sections or fields" in prompt
+        assert "exact Implementation State shape and placement" in prompt
+        assert "complete plan set as one unit" in prompt
+        assert "one unqualified plan" in prompt
+        assert "all plans qualified" in prompt
+        assert "remove stale plan files" in prompt
+        assert "preserve approval" in prompt
+        assert "exact remaining save and removal operations" in prompt
+
+
 def test_plan_compatibility_gate_is_build_plan_only(psc):
     for stage, workflow in (
         ("plan", "research"),
@@ -1662,6 +1737,192 @@ def test_main_loads_build_plan_artifacts_and_launches_selected_planner(
     assert context["structure_artifact"] == artifacts[1]
     assert context["outline_artifact"] == artifacts[2]
     assert f"/{expected_command}" in calls[2][1]
+
+
+def test_next_phase_resolves_plan_repository_base_and_executes_wt_issue(
+    psc, monkeypatch, tmp_path
+):
+    phase = SimpleNamespace(
+        key="API-101",
+        dependency=None,
+        repository="acme/api",
+        plan_path=tmp_path / "API-1-plan.md",
+    )
+    plan_set = SimpleNamespace(phases={"API-101": phase})
+    calls = []
+
+    monkeypatch.setattr(psc, "load_config", lambda env: {})
+    monkeypatch.setattr(psc, "require_runtime_commands", lambda *args, **kwargs: None)
+    monkeypatch.setattr(psc, "fetch_source_issue", lambda tracker, key: source_issue())
+    monkeypatch.setattr(psc, "load_plan_set", lambda key, env: plan_set)
+    monkeypatch.setattr(psc, "current_repository", lambda cwd: "acme/api")
+    monkeypatch.setattr(psc, "preserved_work_diagnostic", lambda plans, cwd: None)
+    monkeypatch.setattr(psc, "select_phase", lambda plans, requested, repo: phase)
+    monkeypatch.setattr(psc, "current_branch", lambda cwd: "main")
+    monkeypatch.setattr(psc, "resolve_phase_base", lambda *args: "main")
+    monkeypatch.setattr(
+        psc,
+        "exec_wt_issue",
+        lambda tracker, harness, base, selected, cwd: calls.append(
+            (tracker, harness, base, selected.key, cwd)
+        )
+        or (_ for _ in ()).throw(SystemExit(0)),
+    )
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(SystemExit, match="0"):
+        psc.main(
+            [
+                "build",
+                "next-phase",
+                "API-1",
+                "--tracker",
+                "jira",
+                "--harness",
+                "claude",
+            ]
+        )
+
+    assert calls == [("jira", "claude", "main", "API-101", tmp_path)]
+
+
+def test_preserved_work_reports_worktree_and_manual_continuation(
+    psc, monkeypatch, tmp_path
+):
+    phase = SimpleNamespace(
+        key="API-101",
+        state=SimpleNamespace(branch="feature/API-101-work"),
+        required_checkboxes_complete=False,
+        plan_path=tmp_path / "API-1-plan.md",
+    )
+    plan_set = SimpleNamespace(phases={"API-101": phase})
+    monkeypatch.setattr(psc, "phase_status", lambda value: psc.PhaseStatus.IN_PROGRESS)
+    def fake_run(command, **kwargs):
+        output = (
+            "worktree /tmp/API-101\nHEAD abc\n"
+            "branch refs/heads/feature/API-101-work\n"
+            if command[:3] == ["git", "worktree", "list"]
+            else ""
+        )
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    monkeypatch.setattr(psc.subprocess, "run", fake_run)
+
+    diagnostic = psc.preserved_work_diagnostic(plan_set, tmp_path)
+
+    assert "/tmp/API-101" in diagnostic
+    assert "continue /implement-next-phase" in diagnostic
+    assert "will not relaunch" in diagnostic
+
+
+def test_unmanaged_preserved_branch_does_not_recommend_rerunning_command(
+    psc, monkeypatch, tmp_path
+):
+    phase = SimpleNamespace(
+        key="API-101",
+        state=SimpleNamespace(branch="feature/API-101-work"),
+        required_checkboxes_complete=False,
+        plan_path=tmp_path / "API-1-plan.md",
+    )
+    plan_set = SimpleNamespace(phases={"API-101": phase})
+    monkeypatch.setattr(psc, "phase_status", lambda value: psc.PhaseStatus.IN_PROGRESS)
+
+    def fake_run(command, **kwargs):
+        if command[:3] == ["git", "worktree", "list"]:
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                "worktree /tmp/API-101\nbranch refs/heads/feature/API-101-work\n",
+                "",
+            )
+        if command[:3] == ["git", "machete", "is-managed"]:
+            return subprocess.CompletedProcess(command, 1, "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(psc.subprocess, "run", fake_run)
+
+    diagnostic = psc.preserved_work_diagnostic(plan_set, tmp_path)
+
+    assert "register the preserved branch onto its intended base" in diagnostic
+    assert "do not rerun /implement-next-phase yet" in diagnostic
+
+
+def test_dirty_preserved_work_recommends_manual_continuation(
+    psc, monkeypatch, tmp_path
+):
+    phase = SimpleNamespace(
+        key="API-101",
+        state=SimpleNamespace(branch="feature/API-101-work"),
+        required_checkboxes_complete=False,
+        plan_path=tmp_path / "API-1-plan.md",
+    )
+    plan_set = SimpleNamespace(phases={"API-101": phase})
+    monkeypatch.setattr(psc, "phase_status", lambda value: psc.PhaseStatus.IN_PROGRESS)
+
+    def fake_run(command, **kwargs):
+        output = (
+            "worktree /tmp/API-101\nbranch refs/heads/feature/API-101-work\n"
+            if command[:3] == ["git", "worktree", "list"]
+            else " M lib/api.py\n"
+        )
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    monkeypatch.setattr(psc.subprocess, "run", fake_run)
+
+    diagnostic = psc.preserved_work_diagnostic(plan_set, tmp_path)
+
+    assert "continue the preserved changes manually" in diagnostic
+    assert "only after the worktree is clean" in diagnostic
+
+
+def test_launched_preserved_work_does_not_recommend_rerunning_command(
+    psc, monkeypatch, tmp_path
+):
+    phase = SimpleNamespace(
+        key="API-101",
+        state=SimpleNamespace(branch="feature/API-101-work"),
+        required_checkboxes_complete=False,
+        plan_path=tmp_path / "API-1-plan.md",
+    )
+    plan_set = SimpleNamespace(phases={"API-101": phase})
+    monkeypatch.setattr(psc, "phase_status", lambda value: psc.PhaseStatus.LAUNCHED)
+    monkeypatch.setattr(
+        psc.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 1, "", ""),
+    )
+
+    diagnostic = psc.preserved_work_diagnostic(plan_set, tmp_path)
+
+    assert "existing draft pull request" in diagnostic
+    assert "do not rerun /implement-next-phase" in diagnostic
+
+
+def test_current_repository_and_phase_base_resolution(psc, monkeypatch, tmp_path):
+    def fake_run(command, **kwargs):
+        if command[:3] == ["git", "remote", "get-url"]:
+            return subprocess.CompletedProcess(command, 0, "git@github.com:acme/api.git\n", "")
+        if command[:3] == ["git", "branch", "--show-current"]:
+            return subprocess.CompletedProcess(command, 0, "feature/base\n", "")
+        if command[:3] == ["git", "show-ref", "--verify"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        raise AssertionError(command)
+
+    monkeypatch.setattr(psc.subprocess, "run", fake_run)
+    predecessor = SimpleNamespace(
+        key="API-100",
+        repository="acme/api",
+        state=SimpleNamespace(branch="feature/API-100-work"),
+    )
+    selected = SimpleNamespace(key="API-101", repository="acme/api", dependency="API-100")
+    plan_set = SimpleNamespace(phases={"API-100": predecessor})
+
+    assert psc.current_repository(tmp_path) == "acme/api"
+    assert psc.current_branch(tmp_path) == "feature/base"
+    assert (
+        psc.resolve_phase_base(selected, plan_set, "feature/base", tmp_path)
+        == "feature/API-100-work"
+    )
 
 
 def test_main_rejects_planning_kind_before_artifact_loading_or_launch(

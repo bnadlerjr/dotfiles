@@ -1,0 +1,320 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+
+"""Create a tracker-backed Worktrunk worktree and implement one plan phase."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from psc_plan_set import (
+    PhaseStatus,
+    PlanSetError,
+    github_repository,
+    load_plan_member,
+    phase_status,
+    update_implementation_state,
+    valid_github_pr_url,
+)
+
+TRACKERS = ("jira", "linear")
+HARNESSES = ("pi", "claude")
+ISSUE_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
+
+
+class IssueError(RuntimeError):
+    """The issue worktree cannot safely continue."""
+
+
+@dataclass(frozen=True)
+class IssueLaunch:
+    tracker: str
+    harness: str
+    base: str
+    issue: str
+    plan_file: Path
+
+
+def issue_key(value: str) -> str:
+    key = value.upper()
+    if ISSUE_RE.fullmatch(key) is None:
+        raise argparse.ArgumentTypeError("expected an issue key such as ENG-123")
+    return key
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="wt issue",
+        description="Create a Worktrunk worktree and implement one plan phase.",
+    )
+    parser.add_argument("--tracker", choices=TRACKERS, required=True)
+    parser.add_argument("--harness", choices=HARNESSES, required=True)
+    parser.add_argument("--base", required=True)
+    parser.add_argument("issue", type=issue_key)
+    parser.add_argument("plan_file", type=Path)
+    return parser.parse_args(argv)
+
+
+def _run_json(command: list[str], cwd: Path) -> object:
+    try:
+        result = subprocess.run(
+            command,
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as error:
+        raise IssueError(f"cannot start {command[0]}: {error}") from error
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"status {result.returncode}"
+        raise IssueError(f"{' '.join(command[:3])} failed: {detail}")
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise IssueError(f"{' '.join(command[:3])} returned invalid JSON") from error
+
+
+def fetch_issue_title(tracker: str, key: str) -> str:
+    command = (
+        ["jira", "issue", "view", key, "--raw"]
+        if tracker == "jira"
+        else ["npx", "-y", "linearis", "issues", "read", key]
+    )
+    payload = _run_json(command, Path.cwd())
+    if not isinstance(payload, dict):
+        raise IssueError(f"{tracker} returned invalid issue data for {key}")
+    returned = payload.get("key") if tracker == "jira" else payload.get("identifier")
+    title = (
+        payload.get("fields", {}).get("summary")
+        if tracker == "jira" and isinstance(payload.get("fields"), dict)
+        else payload.get("title")
+    )
+    if not isinstance(returned, str) or returned.upper() != key:
+        raise IssueError(f"{tracker} returned issue {returned!r}, expected {key}")
+    if not isinstance(title, str) or not title.strip():
+        raise IssueError(f"{tracker} issue {key} is missing title")
+    return title.strip()
+
+
+def _kebab(text: str) -> str:
+    value = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    if not value:
+        raise IssueError("issue title does not produce a branch name")
+    return value
+
+
+def feature_branch(key: str, title: str) -> str:
+    return f"feature/{key}-{_kebab(title)}"
+
+
+def _git_output(args: list[str], cwd: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as error:
+        raise IssueError(f"cannot start git: {error}") from error
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"status {result.returncode}"
+        raise IssueError(f"git {' '.join(args[:2])} failed: {detail}")
+    return result.stdout.strip()
+
+
+def _repository(cwd: Path) -> str:
+    remote = _git_output(["remote", "get-url", "origin"], cwd)
+    repository = github_repository(remote)
+    if repository is None:
+        raise IssueError(f"unsupported origin remote: {remote}")
+    return repository
+
+
+def _source_issue(plan_file: Path) -> str:
+    match = re.match(r"^([A-Z][A-Z0-9]*-\d+)-plan(?:-|\.md)", plan_file.name)
+    if match is None:
+        raise IssueError(f"invalid canonical plan filename: {plan_file.name}")
+    return match.group(1)
+
+
+def preflight(launch: IssueLaunch, cwd: Path) -> None:
+    for command in [
+        "git",
+        "git-machete",
+        "gh",
+        "wt",
+        launch.harness,
+        "jira" if launch.tracker == "jira" else "npx",
+    ]:
+        if shutil.which(command) is None:
+            raise IssueError(f"required command not found on PATH: {command}")
+    if not launch.plan_file.is_absolute() or not launch.plan_file.is_file():
+        raise IssueError("PLAN-FILE must be an absolute regular file")
+    if not os.access(launch.plan_file, os.W_OK) or not os.access(
+        launch.plan_file.parent, os.W_OK
+    ):
+        raise IssueError(f"plan artifact is not writable: {launch.plan_file}")
+    if _git_output(["status", "--porcelain"], cwd):
+        raise IssueError("current worktree must be clean")
+    if subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{launch.base}"],
+        cwd=cwd,
+        check=False,
+    ).returncode != 0:
+        raise IssueError(f"base branch {launch.base!r} does not exist")
+    if subprocess.run(
+        ["git", "machete", "is-managed", launch.base],
+        cwd=cwd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode != 0:
+        raise IssueError(f"base branch {launch.base!r} is not managed by git-machete")
+    try:
+        member = load_plan_member(launch.plan_file, _source_issue(launch.plan_file))
+    except PlanSetError as error:
+        raise IssueError(str(error)) from error
+    phase = next((phase for phase in member.phases if phase.key == launch.issue), None)
+    if phase is None:
+        raise IssueError(f"phase {launch.issue} not found in {launch.plan_file}")
+    if phase_status(phase) is not PhaseStatus.NOT_STARTED:
+        raise IssueError(f"phase {launch.issue} is not pending")
+    repository = _repository(cwd)
+    if member.repository != repository:
+        raise IssueError(f"phase {launch.issue} requires repository {member.repository}")
+
+
+def create_worktree(branch: str, base: str, cwd: Path) -> Path:
+    if subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+        cwd=cwd,
+        check=False,
+    ).returncode == 0:
+        raise IssueError(f"branch {branch!r} already exists")
+    payload = _run_json(
+        [
+            "wt",
+            "switch",
+            "--create",
+            branch,
+            "--base",
+            base,
+            "--no-cd",
+            "--format",
+            "json",
+        ],
+        cwd,
+    )
+    if not isinstance(payload, dict) or not isinstance(payload.get("path"), str):
+        raise IssueError("Worktrunk did not return the created worktree path")
+    worktree = Path(payload["path"])
+    if not worktree.is_dir():
+        raise IssueError(f"Worktrunk returned missing worktree {worktree}")
+    actual = _git_output(["branch", "--show-current"], worktree)
+    if actual != branch:
+        raise IssueError(f"Worktrunk created branch {actual!r}, expected {branch!r}")
+    return worktree
+
+
+def register_with_machete(branch: str, base: str, worktree: Path) -> None:
+    try:
+        subprocess.run(
+            ["git", "machete", "add", branch, f"--onto={base}", "--yes"],
+            cwd=worktree,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise IssueError(f"git machete could not register {branch!r} onto {base!r}") from error
+
+
+def run_harness(
+    harness: str, plan_path: Path, issue: str, worktree: Path
+) -> int:
+    prompt = f"/implement-next-phase {plan_path} --phase {issue}"
+    command = (
+        ["claude", "--permission-mode", "auto", prompt]
+        if harness == "claude"
+        else ["pi", prompt]
+    )
+    try:
+        return subprocess.run(command, cwd=worktree, check=False).returncode
+    except OSError as error:
+        raise IssueError(f"cannot start {harness}: {error}") from error
+
+
+def find_draft_pull_request(branch: str, worktree: Path) -> str:
+    payload = _run_json(
+        ["gh", "pr", "list", "--head", branch, "--state", "all", "--json", "url,isDraft"],
+        worktree,
+    )
+    if not isinstance(payload, list):
+        raise IssueError("GitHub returned invalid pull request data")
+    if len(payload) != 1 or not isinstance(payload[0], dict):
+        raise IssueError(f"expected exactly one draft pull request for {branch}")
+    pull_request = payload[0]
+    url = pull_request.get("url")
+    if (
+        pull_request.get("isDraft") is not True
+        or not isinstance(url, str)
+        or not valid_github_pr_url(url)
+    ):
+        raise IssueError(f"expected exactly one draft pull request for {branch}")
+    return url
+
+
+def run(launch: IssueLaunch, cwd: Path) -> int:
+    preflight(launch, cwd)
+    title = fetch_issue_title(launch.tracker, launch.issue)
+    branch = feature_branch(launch.issue, title)
+    worktree = create_worktree(branch, launch.base, cwd)
+    update_implementation_state(launch.plan_file, launch.issue, branch=branch)
+    register_with_machete(branch, launch.base, worktree)
+    status = run_harness(
+        launch.harness, launch.plan_file.resolve(), launch.issue, worktree
+    )
+    if status != 0:
+        raise IssueError(f"{launch.harness} harness exited with status {status}")
+    pull_request = find_draft_pull_request(branch, worktree)
+    update_implementation_state(
+        launch.plan_file,
+        launch.issue,
+        draft_pull_request=pull_request,
+    )
+    print(pull_request)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    launch = IssueLaunch(
+        args.tracker,
+        args.harness,
+        args.base,
+        args.issue,
+        args.plan_file.expanduser().resolve(),
+    )
+    try:
+        return run(launch, Path.cwd())
+    except (IssueError, PlanSetError, OSError, UnicodeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
