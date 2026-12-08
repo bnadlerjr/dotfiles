@@ -188,6 +188,17 @@ def test_rejects_malformed_dependency_separator(tmp_path):
         plans.load_plan_set("API-1", {"CLAUDE_DOCS_ROOT": str(tmp_path)})
 
 
+@pytest.mark.parametrize("dependency", ["—", "None", "none", ""])
+def test_accepts_each_no_dependency_marker(tmp_path, dependency):
+    issue_dir = tmp_path / "API-1-work"
+    issue_dir.mkdir()
+    artifact(issue_dir / "API-1-plan.md", body(dependency=dependency))
+
+    plan_set = plans.load_plan_set("API-1", {"CLAUDE_DOCS_ROOT": str(tmp_path)})
+
+    assert plan_set.phases["API-101"].dependency is None
+
+
 def test_rejects_missing_dependency_duplicate_key_and_cycle(tmp_path):
     issue_dir = tmp_path / "API-1-work"
     issue_dir.mkdir()

@@ -33,6 +33,8 @@ GITHUB_PR_RE = re.compile(
     r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/\d+$"
 )
 INVALID_BRANCH_TEXT = {"tbd", "none", "n/a", "—", "unknown"}
+# Planner agents write any of these for a phase with no predecessor.
+NO_DEPENDENCY_TEXT = {"—", "none", ""}
 
 
 def _valid_branch_name(branch: str) -> bool:
@@ -208,7 +210,9 @@ def _dependency_rows(body: str, path: Path) -> dict[str, str | None]:
         key = cells[0].upper()
         if key in rows:
             raise PlanSetError(f"plan {path} has duplicate dependency row for {key}")
-        dependency = None if cells[1] == "—" else cells[1].upper()
+        dependency = (
+            None if cells[1].lower() in NO_DEPENDENCY_TEXT else cells[1].upper()
+        )
         if dependency is not None and re.fullmatch(ISSUE_RE, dependency) is None:
             raise PlanSetError(f"plan {path} has malformed dependency for {key}")
         rows[key] = dependency
