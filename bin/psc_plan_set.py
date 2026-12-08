@@ -19,7 +19,9 @@ GITHUB_REMOTE_RE = re.compile(
     r"^(?:(?:(?:git|ssh|https?)://)(?:git@)?github\.com/|git@github\.com:)"
     r"([^/\s]+/[^/\s]+?)(?:\.git)?/?$"
 )
-REPOSITORY_RE = re.compile(r"^\*\*Repository:\*\*\s*([^\s/]+/[^\s/]+)\s*$", re.MULTILINE)
+REPOSITORY_RE = re.compile(
+    r"^\*\*Repository:\*\*\s*([^\s/]+/[^\s/]+)\s*$", re.MULTILINE
+)
 STATE_RE = re.compile(
     r"^### Implementation State\s*$\n\n"
     r"^\*\*Branch:\*\*\s*(\S.*)\n\n"
@@ -44,9 +46,7 @@ def _valid_branch_name(branch: str) -> bool:
         or "//" in branch
         or re.search(r"[\x00-\x20\x7f~^:?*\[\\]", branch)
         or any(
-            not component
-            or component.startswith(".")
-            or component.endswith(".lock")
+            not component or component.startswith(".") or component.endswith(".lock")
             for component in components
         )
     )
@@ -161,7 +161,9 @@ def _frontmatter_repository(lines: Sequence[str], path: Path) -> str:
             if line and not line.startswith(" "):
                 break
     if len(repositories) != 1:
-        raise PlanSetError(f"plan artifact {path} must name exactly one frontmatter repository")
+        raise PlanSetError(
+            f"plan artifact {path} must name exactly one frontmatter repository"
+        )
     return repositories[0]
 
 
@@ -183,9 +185,13 @@ def _dependency_rows(body: str, path: Path) -> dict[str, str | None]:
         )
     )
     if len(matches) != 1:
-        raise PlanSetError(f"plan {path} must contain exactly one Phase Dependencies table")
+        raise PlanSetError(
+            f"plan {path} must contain exactly one Phase Dependencies table"
+        )
     table = matches[0].group(1)
-    lines = [line.strip() for line in table.splitlines() if line.strip().startswith("|")]
+    lines = [
+        line.strip() for line in table.splitlines() if line.strip().startswith("|")
+    ]
     if len(lines) < 3 or [cell.strip() for cell in lines[0].strip("|").split("|")] != [
         "Phase issue",
         "Depends On",
@@ -215,13 +221,21 @@ def _parse_state(phase_body: str, key: str, path: Path) -> ImplementationState:
     )
     matches = list(STATE_RE.finditer(phase_body))
     if len(state_headings) != 1 or len(matches) != 1:
-        raise PlanSetError(f"phase {key} in {path} must contain exactly one Implementation State")
+        raise PlanSetError(
+            f"phase {key} in {path} must contain exactly one Implementation State"
+        )
     headings = list(re.finditer(r"^### (.+?)\s*$", phase_body, re.MULTILINE))
     overview_indexes = [
-        index for index, heading in enumerate(headings) if heading.group(1) == "Overview"
+        index
+        for index, heading in enumerate(headings)
+        if heading.group(1) == "Overview"
     ]
     state_index = next(
-        (index for index, heading in enumerate(headings) if heading.group(1) == "Implementation State"),
+        (
+            index
+            for index, heading in enumerate(headings)
+            if heading.group(1) == "Implementation State"
+        ),
         None,
     )
     work_indexes = [
@@ -239,25 +253,23 @@ def _parse_state(phase_body: str, key: str, path: Path) -> ImplementationState:
         raise PlanSetError(
             f"phase {key} in {path} must place Implementation State immediately after Overview"
         )
-    if len(re.findall(r"^\*\*Branch:\*\*", phase_body, re.MULTILINE)) != 1 or len(
-        re.findall(r"^\*\*Draft pull request:\*\*", phase_body, re.MULTILINE)
-    ) != 1:
-        raise PlanSetError(f"phase {key} in {path} has duplicate implementation-state fields")
+    if (
+        len(re.findall(r"^\*\*Branch:\*\*", phase_body, re.MULTILINE)) != 1
+        or len(re.findall(r"^\*\*Draft pull request:\*\*", phase_body, re.MULTILINE))
+        != 1
+    ):
+        raise PlanSetError(
+            f"phase {key} in {path} has duplicate implementation-state fields"
+        )
     branch_raw, pr_raw = (value.strip() for value in matches[0].groups())
     branch = None if branch_raw == "Pending" else branch_raw
     pr = None if pr_raw == "Pending" else pr_raw
     state_end = next(
-        (
-            heading.start()
-            for heading in headings[state_index + 1 :]
-        ),
+        (heading.start() for heading in headings[state_index + 1 :]),
         len(phase_body),
     )
     state_content = phase_body[state_headings[0].end() : state_end].strip()
-    expected_content = (
-        f"**Branch:** {branch_raw}\n\n"
-        f"**Draft pull request:** {pr_raw}"
-    )
+    expected_content = f"**Branch:** {branch_raw}\n\n**Draft pull request:** {pr_raw}"
     if state_content != expected_content:
         raise PlanSetError(
             f"phase {key} in {path} has invalid Implementation State content"
@@ -269,7 +281,9 @@ def _parse_state(phase_body: str, key: str, path: Path) -> ImplementationState:
     if pr is not None and branch is None:
         raise PlanSetError(f"phase {key} in {path} has a pull request without a branch")
     if pr is not None and not valid_github_pr_url(pr):
-        raise PlanSetError(f"phase {key} in {path} has an invalid draft pull request URL")
+        raise PlanSetError(
+            f"phase {key} in {path} has an invalid draft pull request URL"
+        )
     return ImplementationState(branch, pr)
 
 
@@ -289,7 +303,9 @@ def _parse_phase_contract(phase_body: str, key: str, path: Path) -> bool:
     work = [(name, _section(phase_body, name)) for name in ("TDD Cycles", "Steps")]
     work = [(name, section) for name, section in work if section is not None]
     if len(work) != 1:
-        raise PlanSetError(f"phase {key} in {path} must contain exactly one of TDD Cycles or Steps")
+        raise PlanSetError(
+            f"phase {key} in {path} must contain exactly one of TDD Cycles or Steps"
+        )
     heading, work_body = work[0]
     assert work_body is not None
     item = "Cycle" if heading == "TDD Cycles" else "Step"
@@ -299,13 +315,20 @@ def _parse_phase_contract(phase_body: str, key: str, path: Path) -> bool:
     states = []
     for index, match in enumerate(items):
         end = items[index + 1].start() if index + 1 < len(items) else len(work_body)
-        item_states = re.findall(r"^- \[([ x])\] Complete\s*$", work_body[match.end() : end], re.MULTILINE)
+        item_states = re.findall(
+            r"^- \[([ x])\] Complete\s*$", work_body[match.end() : end], re.MULTILINE
+        )
         if not item_states:
-            raise PlanSetError(f"phase {key} in {path} has a {item.lower()} without Complete state")
+            raise PlanSetError(
+                f"phase {key} in {path} has a {item.lower()} without Complete state"
+            )
         states.extend(item_states)
     automated = _section(phase_body, "Automated Testing")
     done = _section(phase_body, "Done When")
-    if automated is None or re.search(r"^\*\*Run:\*\*\s*\S", automated, re.MULTILINE) is None:
+    if (
+        automated is None
+        or re.search(r"^\*\*Run:\*\*\s*\S", automated, re.MULTILINE) is None
+    ):
         raise PlanSetError(f"phase {key} in {path} is missing Automated Testing Run")
     if done is None:
         raise PlanSetError(f"phase {key} in {path} is missing Done When")
@@ -318,7 +341,9 @@ def _parse_phase_contract(phase_body: str, key: str, path: Path) -> bool:
 
 
 def load_plan_member(path: Path, source_issue: str) -> PlanMember:
-    match = re.fullmatch(PLAN_RE_TEMPLATE.format(issue=re.escape(source_issue)), path.name)
+    match = re.fullmatch(
+        PLAN_RE_TEMPLATE.format(issue=re.escape(source_issue)), path.name
+    )
     if match is None:
         raise PlanSetError(f"invalid canonical plan filename: {path.name}")
     frontmatter, body = _frontmatter_and_body(path)
@@ -346,7 +371,11 @@ def load_plan_member(path: Path, source_issue: str) -> PlanMember:
         raise PlanSetError(f"plan {path} has invalid Phase heading: {invalid}")
     phases = []
     for index, phase_match in enumerate(phase_matches):
-        end = phase_matches[index + 1].start() if index + 1 < len(phase_matches) else len(body)
+        end = (
+            phase_matches[index + 1].start()
+            if index + 1 < len(phase_matches)
+            else len(body)
+        )
         phase_body = body[phase_match.end() : end]
         key = phase_match.group(2).upper()
         title = phase_match.group(3).strip()
@@ -374,7 +403,9 @@ def load_plan_member(path: Path, source_issue: str) -> PlanMember:
         )
     extra = set(dependencies) - {phase.key for phase in phases}
     if extra:
-        raise PlanSetError(f"plan {path} has dependency rows without phases: {', '.join(sorted(extra))}")
+        raise PlanSetError(
+            f"plan {path} has dependency rows without phases: {', '.join(sorted(extra))}"
+        )
     return PlanMember(path, match.group(1), repository, tuple(phases))
 
 
@@ -394,13 +425,17 @@ def validate_plan_set(source_issue: str, members: Sequence[PlanMember]) -> PlanS
     for member in members:
         for phase in member.phases:
             if phase.key in phases:
-                raise PlanSetError(f"duplicate phase key {phase.key} in {phases[phase.key].plan_path} and {phase.plan_path}")
+                raise PlanSetError(
+                    f"duplicate phase key {phase.key} in {phases[phase.key].plan_path} and {phase.plan_path}"
+                )
             phases[phase.key] = phase
     for phase in phases.values():
         if phase.dependency == phase.key:
             raise PlanSetError(f"phase {phase.key} depends on itself")
         if phase.dependency is not None and phase.dependency not in phases:
-            raise PlanSetError(f"phase {phase.key} depends on unknown phase {phase.dependency}")
+            raise PlanSetError(
+                f"phase {phase.key} depends on unknown phase {phase.dependency}"
+            )
     for start in phases:
         seen = []
         current: str | None = start
@@ -419,7 +454,9 @@ def load_plan_set(issue_key: str, env: Mapping[str, str]) -> PlanSet:
     plan_like = sorted(
         path
         for path in issue_dir.iterdir()
-        if path.is_file() and path.name.startswith(f"{issue_key}-plan") and path.suffix == ".md"
+        if path.is_file()
+        and path.name.startswith(f"{issue_key}-plan")
+        and path.suffix == ".md"
     )
     invalid = [path.name for path in plan_like if pattern.fullmatch(path.name) is None]
     if invalid:
@@ -431,8 +468,12 @@ def load_plan_set(issue_key: str, env: Mapping[str, str]) -> PlanSet:
     if len(paths) == 1 and qualifiers[0] is not None:
         raise PlanSetError(f"single plan must be unqualified for {issue_key}")
     if any(item is None for item in qualifiers) and len(paths) > 1:
-        raise PlanSetError(f"plan set for {issue_key} mixes unqualified and qualified plans")
-    return validate_plan_set(issue_key, [load_plan_member(path, issue_key) for path in paths])
+        raise PlanSetError(
+            f"plan set for {issue_key} mixes unqualified and qualified plans"
+        )
+    return validate_plan_set(
+        issue_key, [load_plan_member(path, issue_key) for path in paths]
+    )
 
 
 def phase_status(phase: PlanPhase) -> PhaseStatus:
@@ -445,21 +486,37 @@ def phase_status(phase: PlanPhase) -> PhaseStatus:
     return PhaseStatus.LAUNCHED
 
 
-def select_phase(plan_set: PlanSet, requested_phase: str | None, current_repository: str) -> PlanPhase:
-    unfinished = [phase for phase in plan_set.phases.values() if phase_status(phase) in {PhaseStatus.IN_PROGRESS, PhaseStatus.LAUNCHED}]
+def select_phase(
+    plan_set: PlanSet, requested_phase: str | None, current_repository: str
+) -> PlanPhase:
+    unfinished = [
+        phase
+        for phase in plan_set.phases.values()
+        if phase_status(phase) in {PhaseStatus.IN_PROGRESS, PhaseStatus.LAUNCHED}
+    ]
     if unfinished:
         details = ", ".join(
-            sorted(f"{phase.key} on branch {phase.state.branch}" for phase in unfinished)
+            sorted(
+                f"{phase.key} on branch {phase.state.branch}" for phase in unfinished
+            )
         )
         raise PlanSetError(f"preserved unfinished work: {details}")
-    incomplete = [phase for phase in plan_set.phases.values() if phase_status(phase) is not PhaseStatus.DEPENDENCY_COMPLETE]
+    incomplete = [
+        phase
+        for phase in plan_set.phases.values()
+        if phase_status(phase) is not PhaseStatus.DEPENDENCY_COMPLETE
+    ]
     if not incomplete:
         raise PlanSetError("plan set is complete")
     ready = [
         phase
         for phase in incomplete
         if phase_status(phase) is PhaseStatus.NOT_STARTED
-        and (phase.dependency is None or phase_status(plan_set.phases[phase.dependency]) is PhaseStatus.DEPENDENCY_COMPLETE)
+        and (
+            phase.dependency is None
+            or phase_status(plan_set.phases[phase.dependency])
+            is PhaseStatus.DEPENDENCY_COMPLETE
+        )
     ]
     if requested_phase is not None:
         key = requested_phase.upper()
@@ -488,7 +545,9 @@ def select_phase(plan_set: PlanSet, requested_phase: str | None, current_reposit
                 f"phase {phase.key} requires repository {phase.repository}"
             )
         return phase
-    blockers = ", ".join(sorted(f"{phase.key} waits for {phase.dependency}" for phase in incomplete))
+    blockers = ", ".join(
+        sorted(f"{phase.key} waits for {phase.dependency}" for phase in incomplete)
+    )
     raise PlanSetError(f"all incomplete phases are blocked: {blockers}")
 
 
@@ -516,7 +575,14 @@ def update_implementation_state(
     offsets.append(len(raw_text))
     text = "".join(normalized)
     matches = list(PHASE_RE.finditer(text))
-    target = next((index for index, match in enumerate(matches) if match.group(2).upper() == phase_key.upper()), None)
+    target = next(
+        (
+            index
+            for index, match in enumerate(matches)
+            if match.group(2).upper() == phase_key.upper()
+        ),
+        None,
+    )
     if target is None:
         raise PlanSetError(f"phase {phase_key} not found in {plan_path}")
     start = matches[target].end()
@@ -524,7 +590,9 @@ def update_implementation_state(
     phase_body = text[start:end]
     state_matches = list(STATE_RE.finditer(phase_body))
     if len(state_matches) != 1:
-        raise PlanSetError(f"phase {phase_key} must contain exactly one Implementation State")
+        raise PlanSetError(
+            f"phase {phase_key} must contain exactly one Implementation State"
+        )
     _parse_state(phase_body, phase_key.upper(), plan_path)
     state = state_matches[0]
     if branch is not None and (
@@ -543,7 +611,9 @@ def update_implementation_state(
     assert new_value is not None
     current = state.group(field_index + 1).strip()
     if current not in {"Pending", new_value}:
-        raise PlanSetError(f"phase {phase_key} already contains a different value: {current}")
+        raise PlanSetError(
+            f"phase {phase_key} already contains a different value: {current}"
+        )
     if current == new_value:
         return
     field_start, field_end = state.span(field_index + 1)

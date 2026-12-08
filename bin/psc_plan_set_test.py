@@ -6,7 +6,14 @@ import psc_plan_set as plans
 import pytest
 
 
-def body(repo="acme/api", key="API-101", dependency="—", cycle=" ", branch="Pending", pr="Pending"):
+def body(
+    repo="acme/api",
+    key="API-101",
+    dependency="—",
+    cycle=" ",
+    branch="Pending",
+    pr="Pending",
+):
     return f"""# Plan
 
 **Repository:** {repo}
@@ -161,7 +168,9 @@ def test_github_repository_rejects_spoofed_hosts():
 def test_rejects_legacy_plan_and_repository_mismatch(tmp_path):
     issue_dir = tmp_path / "API-1-work"
     issue_dir.mkdir()
-    artifact(issue_dir / "API-1-plan.md", body().replace("**Repository:** acme/api\n", ""))
+    artifact(
+        issue_dir / "API-1-plan.md", body().replace("**Repository:** acme/api\n", "")
+    )
     with pytest.raises(plans.PlanSetError, match="Repository"):
         plans.load_plan_set("API-1", {"CLAUDE_DOCS_ROOT": str(tmp_path)})
 
@@ -198,9 +207,17 @@ def test_selects_only_ready_not_started_phase_in_current_repository(tmp_path):
     issue_dir.mkdir()
     artifact(
         issue_dir / "API-1-plan-a.md",
-        body(cycle="x", branch="feature/API-101-work", pr="https://github.com/acme/api/pull/1"),
+        body(
+            cycle="x",
+            branch="feature/API-101-work",
+            pr="https://github.com/acme/api/pull/1",
+        ),
     )
-    artifact(issue_dir / "API-1-plan-b.md", body("acme/web", "WEB-202", "API-101"), "acme/web")
+    artifact(
+        issue_dir / "API-1-plan-b.md",
+        body("acme/web", "WEB-202", "API-101"),
+        "acme/web",
+    )
     plan_set = plans.load_plan_set("API-1", {"CLAUDE_DOCS_ROOT": str(tmp_path)})
 
     selected = plans.select_phase(plan_set, None, "acme/web")
@@ -232,7 +249,9 @@ def test_rejects_invalid_branch_names_and_extra_state_content(tmp_path):
         "**Draft pull request:** Pending\n\nUnexpected\n\n### TDD Cycles",
     )
     artifact(issue_dir / "API-1-plan.md", extra)
-    with pytest.raises(plans.PlanSetError, match="invalid Implementation State content"):
+    with pytest.raises(
+        plans.PlanSetError, match="invalid Implementation State content"
+    ):
         plans.load_plan_set("API-1", {"CLAUDE_DOCS_ROOT": str(tmp_path)})
 
 
@@ -275,8 +294,10 @@ def test_rejects_duplicate_or_misplaced_implementation_state(tmp_path):
     with pytest.raises(plans.PlanSetError, match="exactly one Implementation State"):
         plans.load_plan_set("API-1", {"CLAUDE_DOCS_ROOT": str(tmp_path)})
 
-    misplaced = body().replace("### Overview\n\nOne phase.\n\n", "").replace(
-        "### TDD Cycles", "### Overview\n\nOne phase.\n\n### TDD Cycles"
+    misplaced = (
+        body()
+        .replace("### Overview\n\nOne phase.\n\n", "")
+        .replace("### TDD Cycles", "### Overview\n\nOne phase.\n\n### TDD Cycles")
     )
     artifact(issue_dir / "API-1-plan.md", misplaced)
     with pytest.raises(plans.PlanSetError, match="immediately after Overview"):
@@ -294,7 +315,9 @@ def test_selection_reports_ambiguity_blockers_and_preserved_work(tmp_path):
 
     (issue_dir / "API-1-plan-a.md").unlink()
     (issue_dir / "API-1-plan-b.md").unlink()
-    artifact(issue_dir / "API-1-plan.md", body(key="API-101", branch="feature/API-101-work"))
+    artifact(
+        issue_dir / "API-1-plan.md", body(key="API-101", branch="feature/API-101-work")
+    )
     plan_set = plans.load_plan_set("API-1", {"CLAUDE_DOCS_ROOT": str(tmp_path)})
     with pytest.raises(plans.PlanSetError, match="preserved unfinished"):
         plans.select_phase(plan_set, None, "acme/api")
@@ -323,7 +346,9 @@ def test_updates_only_pending_implementation_state_atomically(tmp_path):
     assert "**Branch:** feature/API-101-work" in text
     assert "**Draft pull request:** https://github.com/acme/api/pull/1" in text
     with pytest.raises(plans.PlanSetError, match="already contains"):
-        plans.update_implementation_state(path, "API-101", branch="feature/API-101-other")
+        plans.update_implementation_state(
+            path, "API-101", branch="feature/API-101-other"
+        )
 
 
 def test_state_update_preserves_crlf_bytes(tmp_path):
@@ -357,7 +382,9 @@ def test_state_update_rejects_invalid_values_and_pr_without_branch(tmp_path):
     with pytest.raises(plans.PlanSetError, match="invalid implementation branch"):
         plans.update_implementation_state(path, "API-101", branch="foo/.bar")
     with pytest.raises(plans.PlanSetError, match="invalid draft pull request URL"):
-        plans.update_implementation_state(path, "API-101", draft_pull_request="not-a-url")
+        plans.update_implementation_state(
+            path, "API-101", draft_pull_request="not-a-url"
+        )
     with pytest.raises(plans.PlanSetError, match="while Branch is Pending"):
         plans.update_implementation_state(
             path,
