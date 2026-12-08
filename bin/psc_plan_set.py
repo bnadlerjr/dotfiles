@@ -24,7 +24,7 @@ REPOSITORY_RE = re.compile(
 )
 STATE_RE = re.compile(
     r"^### Implementation State\s*$\n\n"
-    r"^\*\*Branch:\*\*\s*(\S.*)\n\n"
+    r"^\*\*Branch:\*\*\s*(\S.*)\n\s*"
     r"^\*\*Draft pull request:\*\*\s*(\S.*)$",
     re.MULTILINE,
 )
@@ -273,8 +273,11 @@ def _parse_state(phase_body: str, key: str, path: Path) -> ImplementationState:
         len(phase_body),
     )
     state_content = phase_body[state_headings[0].end() : state_end].strip()
-    expected_content = f"**Branch:** {branch_raw}\n\n**Draft pull request:** {pr_raw}"
-    if state_content != expected_content:
+    expected_content = re.compile(
+        rf"\*\*Branch:\*\* {re.escape(branch_raw)}\n\s*"
+        rf"\*\*Draft pull request:\*\* {re.escape(pr_raw)}"
+    )
+    if expected_content.fullmatch(state_content) is None:
         raise PlanSetError(
             f"phase {key} in {path} has invalid Implementation State content"
         )

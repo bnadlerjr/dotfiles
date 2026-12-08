@@ -2,8 +2,9 @@
 
 from pathlib import Path
 
-import psc_plan_set as plans
 import pytest
+
+import psc_plan_set as plans
 
 
 def body(
@@ -360,6 +361,29 @@ def test_updates_only_pending_implementation_state_atomically(tmp_path):
         plans.update_implementation_state(
             path, "API-101", branch="feature/API-101-other"
         )
+
+
+def test_accepts_and_updates_state_fields_on_adjacent_lines(tmp_path):
+    issue_dir = tmp_path / "API-1-work"
+    issue_dir.mkdir()
+    adjacent = body().replace(
+        "**Branch:** Pending\n\n**Draft pull request:**",
+        "**Branch:** Pending\n**Draft pull request:**",
+    )
+    assert adjacent != body()
+    path = artifact(issue_dir / "API-1-plan.md", adjacent)
+
+    result = plans.load_plan_set("API-1", {"CLAUDE_DOCS_ROOT": str(tmp_path)})
+    assert plans.phase_status(result.phases["API-101"]) is plans.PhaseStatus.NOT_STARTED
+
+    plans.update_implementation_state(path, "API-101", branch="feature/API-101-work")
+    plans.update_implementation_state(
+        path, "API-101", draft_pull_request="https://github.com/acme/api/pull/1"
+    )
+    assert (
+        "**Branch:** feature/API-101-work\n"
+        "**Draft pull request:** https://github.com/acme/api/pull/1"
+    ) in path.read_text()
 
 
 def test_state_update_preserves_crlf_bytes(tmp_path):
