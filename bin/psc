@@ -27,9 +27,11 @@ from psc_plan_set import (
     PlanSet,
     PlanSetError,
     github_repository,
+    load_plan_member,
     load_plan_set,
     phase_status,
     select_phase,
+    validate_plan_set,
 )
 
 TRACKERS = ("jira", "linear")
@@ -71,6 +73,7 @@ class CliOptions(argparse.Namespace):
     harness: str | None
     kind: str | None
     phase: str | None
+    check: list[str] | None = None
 
 
 def issue_key(value: str) -> str:
@@ -135,6 +138,12 @@ def parse_args(argv: Sequence[str]) -> CliOptions:
     build_plan.add_argument("--tracker", choices=TRACKERS)
     build_plan.add_argument("--harness", choices=HARNESSES)
     build_plan.add_argument("--kind", choices=PLANNING_KINDS)
+    build_plan.add_argument(
+        "--check",
+        nargs="*",
+        metavar="PLAN_FILE",
+        help="validate the saved plan set, or the given draft plan files, and exit",
+    )
     next_phase = build_workflows.add_parser(
         "next-phase", help="implement one dependency-ready phase"
     )
@@ -874,7 +883,12 @@ def launcher_system_prompt(
             "keys, exactly one dependency row per phase, existing zero-or-one dependency "
             "targets, no self-edge or cycle, exact Implementation State shape and "
             "placement in every phase, one repository per plan, and no mixed "
-            "unqualified and qualified membership. Present the complete plan set as one "
+            "unqualified and qualified membership. Then write each Candidate to a "
+            "scratch file named with its canonical plan filename, with frontmatter "
+            "Repositories listing its one repository, run psc build plan <ISSUE> "
+            "--check <PLAN_FILE>... on the complete set, and correct and rerun until "
+            "it reports the set valid; it stops at the first error, and it defines "
+            "the plan format build next-phase accepts. Present the complete plan set as one "
             "unit through the running-human-review-loops workflow with revise, approve, "
             "and stop dispositions. On revise, route every review revision through this "
             "complete compatibility gate for each plan and the set validation gate before "
@@ -889,7 +903,10 @@ def launcher_system_prompt(
             "successful operation, report the original diagnostic and exact remaining "
             "save and removal operations, including /save-artifact ISSUE plan for an "
             "unqualified retry, retry without another review when possible, "
-            "and never roll back or replan. Never switch to the other planner after a "
+            "and never roll back or replan. Once every save and removal succeeds, run "
+            "psc build plan <ISSUE> --check against the saved plan set; if it fails, "
+            "report its diagnostic, correct the saved plans, and rerun it until it "
+            "passes. Never switch to the other planner after a "
             "planning conflict."
         )
     if (stage, workflow) == ("plan", "research"):
@@ -1318,9 +1335,27 @@ def exec_wt_issue(
         raise PscError(f"cannot start wt issue: {error}") from error
 
 
+def check_plan_set(
+    issue: str, plan_files: Sequence[str], env: Mapping[str, str]
+) -> None:
+    try:
+        if plan_files:
+            validate_plan_set(
+                issue, [load_plan_member(Path(path), issue) for path in plan_files]
+            )
+        else:
+            load_plan_set(issue, env)
+    except PlanSetError as error:
+        raise PscError(str(error)) from error
+    print(f"psc: plan set for {issue} is valid")
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     try:
         options = parse_args(sys.argv[1:] if argv is None else argv)
+        if options.check is not None:
+            check_plan_set(options.issue, options.check, os.environ)
+            return
         config = load_config(os.environ)
         tracker = resolve_tracker(options, config)
         harness = resolve_harness(options, config)

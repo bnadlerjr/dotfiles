@@ -1989,3 +1989,66 @@ def test_tracker_and_herdr_errors_keep_the_original_diagnostic(
             "shape",
             "POPS-12",
         )
+
+
+def test_build_plan_check_defaults_off_and_accepts_plan_files(psc):
+    assert psc.parse_args(["build", "plan", "API-1"]).check is None
+    assert psc.parse_args(["build", "plan", "API-1", "--check"]).check == []
+    assert psc.parse_args(
+        ["build", "plan", "API-1", "--check", "a/API-1-plan.md"]
+    ).check == ["a/API-1-plan.md"]
+
+
+def _no_tracker_or_launch(psc, monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("--check must not fetch issues or launch an agent")
+
+    monkeypatch.setattr(psc, "fetch_source_issue", fail)
+    monkeypatch.setattr(psc, "launch_workflow", fail)
+
+
+def test_build_plan_check_validates_saved_plan_set(psc, monkeypatch, tmp_path, capsys):
+    from psc_plan_set_test import artifact, body
+
+    issue_dir = tmp_path / "API-1-work"
+    issue_dir.mkdir()
+    artifact(issue_dir / "API-1-plan.md", body())
+    monkeypatch.setenv("CLAUDE_DOCS_ROOT", str(tmp_path))
+    _no_tracker_or_launch(psc, monkeypatch)
+
+    psc.main(["build", "plan", "API-1", "--check"])
+    assert "plan set for API-1 is valid" in capsys.readouterr().out
+
+    artifact(
+        issue_dir / "API-1-plan.md",
+        body().replace("### Implementation State", "### Implementation Status"),
+    )
+    with pytest.raises(SystemExit, match="1"):
+        psc.main(["build", "plan", "API-1", "--check"])
+    assert "exactly one Implementation State" in capsys.readouterr().err
+
+
+def test_build_plan_check_validates_given_draft_files(
+    psc, monkeypatch, tmp_path, capsys
+):
+    from psc_plan_set_test import artifact, body
+
+    monkeypatch.setenv("CLAUDE_DOCS_ROOT", str(tmp_path / "missing"))
+    _no_tracker_or_launch(psc, monkeypatch)
+    draft = artifact(tmp_path / "API-1-plan.md", body())
+
+    psc.main(["build", "plan", "API-1", "--check", str(draft)])
+    assert "plan set for API-1 is valid" in capsys.readouterr().out
+
+    artifact(draft, body(dependency="API-999"))
+    with pytest.raises(SystemExit, match="1"):
+        psc.main(["build", "plan", "API-1", "--check", str(draft)])
+    assert "unknown phase API-999" in capsys.readouterr().err
+
+
+def test_build_plan_launcher_requires_running_the_plan_check(psc):
+    for command in ("plan-feature", "plan-task"):
+        prompt = psc.launcher_system_prompt("build", "plan", command)
+
+        assert "psc build plan <ISSUE> --check <PLAN_FILE>..." in prompt
+        assert "psc build plan <ISSUE> --check against the saved plan set" in prompt
