@@ -87,7 +87,7 @@ def test_successful_run_creates_registers_launches_and_records_state(monkeypatch
     )
     monkeypatch.setattr(
         wt_issue,
-        "find_draft_pull_request",
+        "find_pull_request",
         lambda branch, cwd: "https://github.com/acme/api/pull/1",
     )
 
@@ -123,7 +123,7 @@ def test_harness_failure_preserves_state_and_skips_pr_lookup(monkeypatch, tmp_pa
     monkeypatch.setattr(wt_issue, "update_implementation_state", lambda *args, **kwargs: None)
     monkeypatch.setattr(wt_issue, "register_with_machete", lambda *args: None)
     monkeypatch.setattr(wt_issue, "run_harness", lambda *args: 9)
-    monkeypatch.setattr(wt_issue, "find_draft_pull_request", lambda *args: looked_up.append(True))
+    monkeypatch.setattr(wt_issue, "find_pull_request", lambda *args: looked_up.append(True))
 
     with pytest.raises(wt_issue.IssueError, match="harness exited with status 9"):
         wt_issue.run(wt_issue.IssueLaunch("jira", "claude", "main", "API-101", plan), tmp_path)
@@ -131,7 +131,7 @@ def test_harness_failure_preserves_state_and_skips_pr_lookup(monkeypatch, tmp_pa
     assert looked_up == []
 
 
-def test_pr_lookup_requires_the_only_result_to_be_draft(monkeypatch, tmp_path):
+def test_pr_lookup_rejects_more_than_one_pull_request(monkeypatch, tmp_path):
     monkeypatch.setattr(
         wt_issue,
         "_run_json",
@@ -141,8 +141,23 @@ def test_pr_lookup_requires_the_only_result_to_be_draft(monkeypatch, tmp_path):
         ],
     )
 
-    with pytest.raises(wt_issue.IssueError, match="exactly one draft"):
-        wt_issue.find_draft_pull_request("feature/API-101-work", tmp_path)
+    with pytest.raises(wt_issue.IssueError, match="exactly one pull request"):
+        wt_issue.find_pull_request("feature/API-101-work", tmp_path)
+
+
+def test_pr_lookup_accepts_a_pull_request_marked_ready(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        wt_issue,
+        "_run_json",
+        lambda command, cwd: [
+            {"url": "https://github.com/acme/api/pull/1", "isDraft": False}
+        ],
+    )
+
+    assert (
+        wt_issue.find_pull_request("feature/API-101-work", tmp_path)
+        == "https://github.com/acme/api/pull/1"
+    )
 
 
 def test_pr_lookup_rejects_non_github_url(monkeypatch, tmp_path):
@@ -154,8 +169,8 @@ def test_pr_lookup_rejects_non_github_url(monkeypatch, tmp_path):
         ],
     )
 
-    with pytest.raises(wt_issue.IssueError, match="exactly one draft"):
-        wt_issue.find_draft_pull_request("feature/API-101-work", tmp_path)
+    with pytest.raises(wt_issue.IssueError, match="exactly one pull request"):
+        wt_issue.find_pull_request("feature/API-101-work", tmp_path)
 
 
 def test_preflight_requires_git_machete(monkeypatch, tmp_path):
@@ -257,7 +272,7 @@ def test_run_announces_each_step_on_stderr(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(wt_issue, "register_with_machete", lambda *args: None)
     monkeypatch.setattr(wt_issue, "run_harness", lambda *args: 0)
     monkeypatch.setattr(
-        wt_issue, "find_draft_pull_request", lambda *args: "https://github.com/acme/api/pull/1"
+        wt_issue, "find_pull_request", lambda *args: "https://github.com/acme/api/pull/1"
     )
 
     wt_issue.run(wt_issue.IssueLaunch("jira", "claude", "main", "API-101", plan), tmp_path)
@@ -266,9 +281,11 @@ def test_run_announces_each_step_on_stderr(monkeypatch, tmp_path, capsys):
     assert captured.out == "https://github.com/acme/api/pull/1\n"
     assert captured.err.splitlines() == [
         "wt issue: fetching API-101 title from jira",
-        "wt issue: creating worktree feature/API-101-build-api from main "
-        "(pre-start hooks can take several minutes)",
+        (
+            "wt issue: creating worktree feature/API-101-build-api from main "
+            "(pre-start hooks can take several minutes)"
+        ),
         "wt issue: registering feature/API-101-build-api with git-machete",
         "wt issue: launching claude for API-101",
-        "wt issue: looking up the draft pull request for feature/API-101-build-api",
+        "wt issue: looking up the pull request for feature/API-101-build-api",
     ]

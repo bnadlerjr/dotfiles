@@ -259,23 +259,18 @@ def run_harness(
         raise IssueError(f"cannot start {harness}: {error}") from error
 
 
-def find_draft_pull_request(branch: str, worktree: Path) -> str:
+def find_pull_request(branch: str, worktree: Path) -> str:
     payload = _run_json(
-        ["gh", "pr", "list", "--head", branch, "--state", "all", "--json", "url,isDraft"],
+        ["gh", "pr", "list", "--head", branch, "--state", "all", "--json", "url"],
         worktree,
     )
     if not isinstance(payload, list):
         raise IssueError("GitHub returned invalid pull request data")
     if len(payload) != 1 or not isinstance(payload[0], dict):
-        raise IssueError(f"expected exactly one draft pull request for {branch}")
-    pull_request = payload[0]
-    url = pull_request.get("url")
-    if (
-        pull_request.get("isDraft") is not True
-        or not isinstance(url, str)
-        or not valid_github_pr_url(url)
-    ):
-        raise IssueError(f"expected exactly one draft pull request for {branch}")
+        raise IssueError(f"expected exactly one pull request for {branch}")
+    url = payload[0].get("url")
+    if not isinstance(url, str) or not valid_github_pr_url(url):
+        raise IssueError(f"expected exactly one pull request for {branch}")
     return url
 
 
@@ -298,8 +293,8 @@ def run(launch: IssueLaunch, cwd: Path) -> int:
     )
     if status != 0:
         raise IssueError(f"{launch.harness} harness exited with status {status}")
-    _step(f"looking up the draft pull request for {branch}")
-    pull_request = find_draft_pull_request(branch, worktree)
+    _step(f"looking up the pull request for {branch}")
+    pull_request = find_pull_request(branch, worktree)
     update_implementation_state(
         launch.plan_file,
         launch.issue,
