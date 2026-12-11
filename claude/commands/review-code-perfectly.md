@@ -153,7 +153,7 @@ If the `plannotator_inbox` tool is not available in this session (load it with t
 2. End the overview of each chapter whose code has findings with one callout line naming them by their number in the report, for example `> [!WARNING]` followed by "Blocking issue 2 is in this part." Name non-blocking findings by principle ("Edge Cases and Clarity findings are in this part.") and suggestions by their Top suggestions number. Chapters with no findings get no callout.
 3. Call `submit_guide` with:
    - `guide` and `patch` from steps 1 and 2.
-   - `thread`: `<REPO>#<PR_NUMBER> PERFECT review`.
+   - `thread`: `<REPO>#<PR_NUMBER>: <PR_TITLE> PERFECT review`, using the `title` returned in Step 1.
    - `project_path`: the main clone, `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. The worktree is deleted when the session ends.
    - `body`: the Summary verdict table and the Recommendation line from the report.
 4. Reply in the same thread (`send_message` with `reply_to` set to the guide's message id) with the report file in `attachments` and one line: the full PERFECT report, with line comments welcome.

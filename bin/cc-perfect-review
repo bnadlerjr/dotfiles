@@ -3,8 +3,9 @@
 # Review a GitHub PR with the PERFECT code review methodology in its own
 # herdr tab.
 #
-# Opens a tab named <repo>#<N> in the herdr space "pr-reviews", creating the
-# space when it is missing. In that tab it checks the PR out with worktrunk,
+# Normally opens a tab named <repo>#<N>: <PR title> in the herdr space
+# "pr-reviews", creating the space when it is missing. In that tab it checks
+# the PR out with worktrunk,
 # warms the worktree with the copy and sync pre-start hooks, and starts an
 # interactive Claude session running /review-code-perfectly, which posts the
 # review to the Plannotator Inbox. Quitting Claude removes the worktree (and
@@ -83,17 +84,24 @@ launch() {
         || die "run this from a clone of ${OWNER}/${REPO}"
 
     local pr_url="https://github.com/${OWNER}/${REPO}/pull/${PR_NUMBER}"
-    local tab_name="${REPO}#${PR_NUMBER}"
+    local tab_prefix="${REPO}#${PR_NUMBER}" title="" tab_name
+    if ! title=$(gh pr view "$pr_url" --json title --jq .title 2>/dev/null); then
+        title=""
+    fi
+    tab_name="$tab_prefix"
+    [[ -z "$title" ]] || tab_name="${tab_prefix}: ${title}"
+
     local argv
     argv=$(jq -nc --arg script "$SCRIPT_PATH" --arg url "$pr_url" '[$script, "--in-tab", $url]')
 
     if "$dry_run"; then
-        echo "herdr-app do tab.new --space ${SPACE_NAME} --name '${tab_name}' --folder '${clone}' --argv '${argv}'"
-        echo "claude \"/review-code-perfectly ${pr_url}\""
+        printf 'herdr-app do tab.new --space %q --name %q --folder %q --argv %q\n' \
+            "$SPACE_NAME" "$tab_name" "$clone" "$argv"
+        printf 'claude %q\n' "/review-code-perfectly ${pr_url}"
         exit 0
     fi
 
-    local layout space_id tab_id result
+    local layout space_id tab_id current_tab_name result
     layout=$(herdr-app ls 2>/dev/null) \
         || die "Herdr isn't reachable; open the Herdr app and try again"
     space_id=$(jq -r --arg space "$SPACE_NAME" \
@@ -105,12 +113,18 @@ launch() {
         exit 0
     fi
 
-    tab_id=$(jq -r --arg space "$SPACE_NAME" --arg tab "$tab_name" \
-        'first(.spaces[] | select(.name == $space) | .tabs[] | select(.name == $tab) | .id) // empty' \
-        <<<"$layout")
+    tab_id=$(jq -r --arg space "$SPACE_NAME" --arg tab "$tab_prefix" \
+        --arg prefix "${tab_prefix}: " --arg current "$tab_name" \
+        '[.spaces[] | select(.name == $space) | .tabs[] | select(.name == $tab or (.name | startswith($prefix)))] |
+         (first(.[] | select(.name == $current)) // first(.[]) | .id) // empty' <<<"$layout")
     if [[ -n "$tab_id" ]]; then
-        echo "${tab_name} is already under review; showing its tab"
+        current_tab_name=$(jq -r --arg id "$tab_id" \
+            'first(.spaces[].tabs[] | select(.id == $id) | .name) // empty' <<<"$layout")
+        echo "${current_tab_name} is already under review; showing its tab"
         result=$(herdr-app "do" space.select --id "$space_id") || die "herdr: $result"
+        if [[ -n "$title" && "$current_tab_name" != "$tab_name" ]]; then
+            result=$(herdr-app "do" tab.rename --id "$tab_id" --name "$tab_name") || die "herdr: $result"
+        fi
         result=$(herdr-app "do" tab.select --id "$tab_id") || die "herdr: $result"
         exit 0
     fi
