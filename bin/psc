@@ -1165,7 +1165,7 @@ def launch_workflow(
     exec_interactive_harness(harness, system_prompt, prompt, cwd)
 
 
-def current_repository(cwd: Path) -> str:
+def current_repository(cwd: Path) -> str | None:
     try:
         result = subprocess.run(
             ["git", "remote", "get-url", "origin"],
@@ -1178,12 +1178,24 @@ def current_repository(cwd: Path) -> str:
         raise PscError(f"cannot read current repository: {error}") from error
     if result.returncode != 0:
         detail = result.stderr.strip() or f"status {result.returncode}"
+        if "not a git repository" in detail:
+            return None
         raise PscError(f"cannot read current repository: {detail}")
     remote = result.stdout.strip()
     repository = github_repository(remote)
     if repository is None:
         raise PscError(f"unsupported origin remote: {remote}")
     return repository
+
+
+def repository_checkout(cwd: Path, repository: str) -> Path:
+    for candidate in sorted(path for path in cwd.iterdir() if path.is_dir()):
+        try:
+            if current_repository(candidate) == repository:
+                return candidate
+        except PscError:
+            continue
+    raise PscError(f"cannot find a checkout for {repository} under {cwd}")
 
 
 def current_branch(cwd: Path) -> str:
@@ -1379,18 +1391,21 @@ def main(argv: Sequence[str] | None = None) -> None:
         issue = fetch_source_issue(tracker, options.issue)
         validate_workflow_source(options.stage, options.workflow, issue)
         if is_next_phase:
+            cwd = Path.cwd()
             try:
                 plan_set = load_plan_set(options.issue, os.environ)
-                repository = current_repository(Path.cwd())
-                preserved = preserved_work_diagnostic(plan_set, Path.cwd())
+                repository = current_repository(cwd)
+                preserved = preserved_work_diagnostic(plan_set, cwd)
                 if preserved is not None:
                     raise PscError(preserved)
                 selected = select_phase(plan_set, options.phase, repository)
             except PlanSetError as error:
                 raise PscError(str(error)) from error
-            branch = current_branch(Path.cwd())
-            base = resolve_phase_base(selected, plan_set, branch, Path.cwd())
-            exec_wt_issue(tracker, harness, base, selected, Path.cwd())
+            if repository is None:
+                cwd = repository_checkout(cwd, selected.repository)
+            branch = current_branch(cwd)
+            base = resolve_phase_base(selected, plan_set, branch, cwd)
+            exec_wt_issue(tracker, harness, base, selected, cwd)
         planning_kind = None
         if (options.stage, options.workflow) == ("build", "plan"):
             planning_kind = resolve_planning_kind(tracker, options.kind, issue)

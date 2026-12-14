@@ -494,7 +494,7 @@ def phase_status(phase: PlanPhase) -> PhaseStatus:
 
 
 def select_phase(
-    plan_set: PlanSet, requested_phase: str | None, current_repository: str
+    plan_set: PlanSet, requested_phase: str | None, current_repository: str | None
 ) -> PlanPhase:
     unfinished = [
         phase
@@ -532,7 +532,7 @@ def select_phase(
             raise PlanSetError(f"unknown phase {key}")
         if phase not in ready:
             raise PlanSetError(f"phase {key} is not eligible")
-        if phase.repository != current_repository:
+        if current_repository is not None and phase.repository != current_repository:
             raise PlanSetError(f"phase {key} requires repository {phase.repository}")
         return phase
     if len(ready) > 1:
@@ -547,7 +547,7 @@ def select_phase(
         )
     if len(ready) == 1:
         phase = ready[0]
-        if phase.repository != current_repository:
+        if current_repository is not None and phase.repository != current_repository:
             raise PlanSetError(
                 f"phase {phase.key} requires repository {phase.repository}"
             )

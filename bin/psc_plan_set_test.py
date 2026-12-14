@@ -237,6 +237,17 @@ def test_selects_only_ready_not_started_phase_in_current_repository(tmp_path):
     assert selected.key == "WEB-202"
 
 
+def test_selects_ready_phase_without_repository_context(tmp_path):
+    issue_dir = tmp_path / "API-1-work"
+    issue_dir.mkdir()
+    artifact(issue_dir / "API-1-plan.md", body(key="API-101"))
+    plan_set = plans.load_plan_set("API-1", {"CLAUDE_DOCS_ROOT": str(tmp_path)})
+
+    selected = plans.select_phase(plan_set, None, None)
+
+    assert selected.key == "API-101"
+
+
 def test_selection_requires_phase_when_ready_phases_span_repositories(tmp_path):
     issue_dir = tmp_path / "API-1-work"
     issue_dir.mkdir()

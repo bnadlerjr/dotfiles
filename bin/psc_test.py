@@ -1896,6 +1896,34 @@ def test_launched_preserved_work_does_not_recommend_rerunning_command(
     assert "do not rerun /implement-next-phase" in diagnostic
 
 
+def test_current_repository_returns_none_outside_git_checkout(
+    psc, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        psc.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command, 128, "", "fatal: not a git repository\n"
+        ),
+    )
+
+    assert psc.current_repository(tmp_path) is None
+
+
+def test_repository_checkout_finds_matching_child(psc, monkeypatch, tmp_path):
+    matching = tmp_path / "api"
+    matching.mkdir()
+    (tmp_path / "notes").mkdir()
+
+    monkeypatch.setattr(
+        psc,
+        "current_repository",
+        lambda path: "acme/api" if path == matching else None,
+    )
+
+    assert psc.repository_checkout(tmp_path, "acme/api") == matching
+
+
 def test_current_repository_and_phase_base_resolution(psc, monkeypatch, tmp_path):
     def fake_run(command, **kwargs):
         if command[:3] == ["git", "remote", "get-url"]:
