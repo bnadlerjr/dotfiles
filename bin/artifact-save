@@ -7,9 +7,10 @@
 # `artifact-dir <issue-id>`) or a dated one (YYYY-MM-DD-<slug>, from
 # `artifact-dir --describe`). The file is <ISSUE-ID>-<type>.md or
 # <slug>-<type>.md, with -<qualifier> appended when given. Project, ProjectSlug
-# and Area come from the projects.yaml entry listing the current git repo;
-# pass --project when several entries list it. Re-saving replaces the body
-# and keeps Created. The path goes to stdout; diagnostics go to stderr.
+# and Area come from the projects.yaml entry listing the current git repo.
+# When several entries list it, the ProjectSlug the directory's existing
+# artifacts agree on decides; otherwise pass --project. Re-saving replaces
+# the body and keeps Created. The path goes to stdout; diagnostics go to stderr.
 #
 # Usage:
 #   artifact-save "$(artifact-dir POPS-1321)" design < design.md
@@ -71,6 +72,18 @@ file="$dir/$key-$type${qualifier:+-$qualifier}.md"
 remote=$(git remote get-url origin 2>/dev/null) || die "no git remote 'origin' in $(pwd)"
 repo=$(echo "$remote" | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#')
 echo "$repo" | grep -qE '^[^/]+/[^/]+$' || die "could not read owner/repo from remote '$remote'"
+
+# Earlier artifacts for the same ticket already record its project, which
+# settles repos that several projects list.
+if [ -z "$project" ]; then
+  recorded=$(for existing in "$dir"/*.md; do
+    [ -f "$existing" ] || continue
+    awk 'NR == 1 && /^---$/ { in_fm = 1; next } in_fm && /^---$/ { exit } in_fm && /^ProjectSlug:/ { print $2; exit }' "$existing"
+  done | sort -u)
+  if [ "$(printf '%s' "$recorded" | grep -c . || true)" -eq 1 ]; then
+    project="$recorded"
+  fi
+fi
 
 # Prints "<slug>\t<name>\t<area>|<area>..." for the chosen project.
 project_line=$(ruby -ryaml -e '
