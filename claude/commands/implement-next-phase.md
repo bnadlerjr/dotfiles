@@ -155,12 +155,17 @@ that cycle or step in the plan before continuing.
 
 After every selected-phase cycle or step is complete:
 
-1. Run the exact command under the phase's `### Automated Testing` section and check
+1. Launch the `code-simplifier` agent on the files in
+   `git diff --name-only "$START_HEAD"`, telling it to limit changes to lines in
+   `git diff "$START_HEAD"`. Review its edits and undo any that change behavior.
+   If edits remain, stage only them, invoke `writing-git-commits`, and commit them
+   as one commit.
+2. Run the exact command under the phase's `### Automated Testing` section and check
    its documented expected test count and zero-failure requirement.
-2. Run each lint and type-check command named under `### Done When`.
-3. Mark an automated-testing or done-criteria checkbox only after its own statement
+3. Run each lint and type-check command named under `### Done When`.
+4. Mark an automated-testing or done-criteria checkbox only after its own statement
    is true. Leave failed or unverified items unchecked.
-4. Confirm the phase's documented safe stopping point still holds.
+5. Confirm the phase's documented safe stopping point still holds.
 
 If any required check fails, stop with the command and output. Keep completed
 cycle or step commits and current plan checkboxes, but do not push or create a pull
