@@ -1,7 +1,7 @@
 ---
 description: Analyze an agent session and recommend improvements for future runs
 argument-hint: "[session JSONL path | session ID]"
-allowed-tools: Bash, Read, Grep, Glob
+allowed-tools: Bash, Read, Grep, Glob, Skill, mcp__plannotator__plannotator_inbox
 ---
 
 # Conduct Retro
@@ -135,3 +135,5 @@ No actionable environment improvements were supported by this session.
 ```
 
 Omit `## Discarded candidates` when there are no useful near-misses. Do not add generic best practices, a score, or a list of categories with no findings.
+
+Deliver the report through the transport the `running-human-review-loops` skill selects. In the Inbox, send the whole report as the message body.

@@ -7,6 +7,8 @@ argument-hint: "<plan-file-path>"
 
 Implement exactly one phase from a `plan-feature` or `plan-task` implementation plan.
 
+**How review works.** Before the first user interaction, invoke the `running-human-review-loops` skill and use the transport it selects for the whole run: every stop that asks for human direction, the final report, and any review feedback on this branch that arrives later in the session. This command owns the phase; the skill owns the transport. This note is for whoever opens this file. Do not repeat it to the user.
+
 ## Input
 
 Treat `$ARGUMENTS` as the path to the plan file.
@@ -140,7 +142,8 @@ commit, continue to another cycle or step, or create a pull request.
 
 ### Plan differences
 
-Stop and ask for human direction before changing approved scope or behavior. Do not
+Stop and ask for human direction through the selected transport before changing
+approved scope or behavior. Do not
 silently redesign a cycle or step or move work across phase boundaries.
 
 Minor implementation choices may proceed. When committed work differs from a
@@ -189,7 +192,8 @@ and never fall back to a non-draft pull request.
 
 ## Report
 
-Report only the work from this invocation:
+Deliver the report through the selected transport. Report only the work from this
+invocation:
 
 - selected phase and completion status;
 - cycle or step commits created, or cycles or steps verified as already complete;
