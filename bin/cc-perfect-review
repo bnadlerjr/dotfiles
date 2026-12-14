@@ -6,7 +6,8 @@
 # Normally opens a tab named <repo>#<N>: <PR title> in the herdr space
 # "pr-reviews", creating the space when it is missing. In that tab it checks
 # the PR out with worktrunk,
-# warms the worktree with the copy and sync pre-start hooks, and starts an
+# warms the worktree (copies the clone's ignored files, then runs the sync
+# pre-start hook), and starts an
 # interactive Claude session running /review-code-perfectly, which posts the
 # review to the Plannotator Inbox. Quitting Claude removes the worktree (and
 # branch) this run created, then closes the tab. If cleanup fails, the tab
@@ -164,6 +165,15 @@ close_own_tab() {
     herdr-app "do" tab.close --id "$tab_id" --confirmed true >/dev/null
 }
 
+# Whether the worktree's project config defines a pre-start hook named sync.
+# A dry run exits 0 with "No pre-start hooks configured" when there are none,
+# and 1 when other hooks exist but sync is not among them.
+has_sync_hook() {
+    local output
+    output=$(wt -C "$1" hook pre-start --dry-run sync 2>&1) || return 1
+    [[ "$output" == *"would run"* ]]
+}
+
 on_exit() {
     local status=$?
     if ! remove_worktree; then
@@ -208,16 +218,29 @@ review_in_tab() {
     [[ "$actual_oid" == "$head_oid" ]] \
         || die "${worktree} is at ${actual_oid}, not the PR head ${head_oid}; update or delete the local branch ${branch} and run again"
 
+    local review_args="$pr_url"
     # Your own worktree keeps its state; only a fresh one gets warmed.
     if "$created_worktree"; then
-        (cd "$worktree" && wt hook pre-start copy sync)
+        # The project hooks live in the clone's ignored .config/wt.toml, so the
+        # fresh worktree has none until copy-ignored brings it over, along with
+        # the cached dependencies that make sync fast.
+        wt -C "$worktree" step copy-ignored
+        if ! has_sync_hook "$worktree"; then
+            echo "warning: ${REPO} has no pre-start sync hook; reviewing without local tests" >&2
+            review_args+=" --no-local-tests"
+        elif ! wt -C "$worktree" hook pre-start sync; then
+            # A frontend PR that ships ahead of its backend change fails schema
+            # codegen here; a static review plus CI is still worth having.
+            echo "warning: sync failed (see above); reviewing without local tests" >&2
+            review_args+=" --no-local-tests"
+        fi
     fi
 
     cd "$worktree"
     # Ctrl+C belongs to Claude now. With a trap set, bash would act on it
     # after Claude exits and turn a clean Ctrl+D into a failure.
     trap - INT
-    claude "/review-code-perfectly ${pr_url}"
+    claude "/review-code-perfectly ${review_args}"
     cd "$clone"
 }
 
