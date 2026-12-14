@@ -18,7 +18,7 @@ def repository_guard_path() -> Path:
     path = (
         Path(__file__).resolve().parents[1]
         / "pi"
-        / "extensions"
+        / "research-extensions"
         / "research-repository-guard.ts"
     )
     if not path.is_file():

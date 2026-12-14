@@ -30,6 +30,14 @@ def worker():
     return load_worker()
 
 
+def test_default_guard_exists_outside_global_extensions(worker):
+    guard = worker.repository_guard_path()
+    global_extensions = WORKER.parents[1] / "pi" / "extensions"
+
+    assert guard.is_file()
+    assert not guard.is_relative_to(global_extensions)
+
+
 def test_pi_worker_is_ephemeral_repo_only_and_read_only(worker):
     assert worker.worker_command("pi", Path("/trusted/repository-guard.ts")) == [
         "pi",
