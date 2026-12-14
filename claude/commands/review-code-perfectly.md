@@ -1,26 +1,27 @@
 ---
 description: Review a pull request with the PERFECT methodology — 7 principles applied in strict priority order
-argument-hint: <PR-ID or PR-URL>
-allowed-tools: Bash, Read, Write, Grep, Glob, Skill, mcp__plannotator__plannotator_inbox
+argument-hint: <PR-ID or PR-URL> [--no-local-tests]
+allowed-tools: Bash, Read, Grep, Glob, Skill, mcp__plannotator__plannotator_inbox
 ---
 
 # Review Code Perfectly
 
-**Level 3 (Control Flow)** — Reviews a PR already checked out in the working directory, loads the language skills its changed files call for, judges the diff against 7 principles in strict priority order, and sends a guided review plus the full report to the Plannotator Inbox. Based on Daniil Bastrich's PERFECT methodology.
+**Level 3 (Control Flow)** — Reviews a PR already checked out in the working directory, loads the language skills its changed files call for, judges the diff against 7 principles in strict priority order, and sends one guided review to the Plannotator Inbox: each finding sits in the chapter of the code it concerns, and the message body carries the verdicts and an index of every finding. Based on Daniil Bastrich's PERFECT methodology.
 
 ## Variables
 
-- **PR_REF**: `$ARGUMENTS` — a PR URL (`https://github.com/org/repo/pull/42`) or a PR number (`42`). `cc-perfect-review` checks the PR out with worktrunk and starts this command in that worktree.
+- **PR_REF**: the first word of `$ARGUMENTS` — a PR URL (`https://github.com/org/repo/pull/42`) or a PR number (`42`). `cc-perfect-review` checks the PR out with worktrunk and starts this command in that worktree.
+- **NO_LOCAL_TESTS**: true when `$ARGUMENTS` contains `--no-local-tests`. `cc-perfect-review` passes it when the repository has no `sync` hook or its `sync` failed, so dependencies or generated code may be missing.
 
 ## Instructions
 
 - If PR_REF is empty, STOP and ask for it.
-- Report every principle, even when it passes.
+- Give every principle a verdict, even when it passes.
 - Read the PR description and all general, review, and inline comments before judging the change. Use clarifications, constraints, and decisions as review context, but verify claims against the current PR head because comments may be stale.
 - Every finding states the concrete problem, its impact, a `file:line` citation, and a proposed alternative. "This is bad" and "this could be better" are not findings.
 - Cite lines as they appear in the file under `$REVIEW_DIR`, never as offsets read off `gh pr diff`. That worktree is the PR head commit, which is what GitHub's Files changed view numbers against.
-- Every blocking issue also gets an entry in the report's Blocking issues section.
-- Separate blocking issues from non-blocking suggestions in every section.
+- Write each finding in full exactly once: in its chapter, or in the message body when it has no place in the diff. The index only points to it.
+- Separate blocking findings from non-blocking ones everywhere they are listed.
 - Cap Taste at 3 items and mark them non-blocking.
 - Skip generated files (lock files, compiled output, snapshots) and binary assets.
 - Review the code, not the author, and not team process.
@@ -71,7 +72,7 @@ Match the changed paths against this table and invoke every matching skill with 
 
 The loaded skills supply the language-specific half of each principle: idioms and anti-patterns for Form, language gotchas for Edge Cases, performance and security patterns for Reliability, naming conventions for Clarity, and testing patterns for Evidence.
 
-No match (Python, Go, Ruby, and so on): review with general knowledge and state in the report that no specialized skill was consulted.
+No match (Python, Go, Ruby, and so on): review with general knowledge and say in the message body that no specialized skill was consulted.
 
 ### Step 4: Apply the principles
 
@@ -139,25 +140,28 @@ Never blocking — the author may decline any of these without justification. Gi
 gh pr checks $PR_NUMBER $REPO_FLAG
 ```
 
-Identify the project test command from its config and run the relevant tests from `$REVIEW_DIR` when they can run locally.
+If NO_LOCAL_TESTS is true, do not install dependencies or run tests: judge Evidence from CI and the test code, and say in the message body that local tests were not run because the worktree setup did not complete. Otherwise identify the project test command from its config and run the relevant tests from `$REVIEW_DIR`.
 
-### Step 6: Write the report
+### Step 6: Place the findings
 
-Write the full report below to `${TMPDIR:-/tmp}/perfect-review-<REPO>-<PR_NUMBER>.md` with the Write tool.
+1. Give each finding an ID, `<principle>.<n>`, numbered from 1 within its principle: `2.1` is the first Edge Cases finding. IDs are stable; the chapter, the index, and any follow-up reply all use the same one.
+2. Mark each finding blocking or non-blocking. FAIL and NEEDS DISCUSSION findings are blocking; a CONCERN is blocking when you judge it so; Taste never is.
+3. Place each finding:
+   - **In a chapter** when it cites lines in the diff. It goes in the chapter whose diffs hold the file it cites.
+   - **In the body** when it has no place in the diff: a Purpose gap, a missing test file, red CI, a requirement nobody implemented.
 
-If the `plannotator_inbox` tool is not available in this session (load it with tool search first if it is deferred), print the full report in the chat instead and stop. Skip Step 7.
+### Step 7: Send the review
 
-### Step 7: Send the review to the Plannotator Inbox
+Load the `plannotator_inbox` tool with tool search if it is deferred. If it is not available, print the review in chat in the order of the Review format below — body first, then each chapter's title, overview, and findings — and stop.
 
 1. Call `plannotator_inbox` with `action: "get_guide_brief"` and follow its method to write a guide of the PR diff: chapters by logical change, ordered by importance. Use `gh pr diff $PR_NUMBER $REPO_FLAG` as the patch, unchanged, and copy file paths from it exactly. Put generated files in `unplacedFiles`.
-2. End the overview of each chapter whose code has findings with one callout line naming them by their number in the report, for example `> [!WARNING]` followed by "Blocking issue 2 is in this part." Name non-blocking findings by principle ("Edge Cases and Clarity findings are in this part.") and suggestions by their Top suggestions number. Chapters with no findings get no callout.
+2. Append each chapter's findings to its `overview`, in the chapter format below. This review overrides the brief's "not a findings list" calibration and its 2-6 sentence limit for overviews that carry findings; its voice rules, including no em dashes, still apply.
 3. Call `submit_guide` with:
    - `guide` and `patch` from steps 1 and 2.
    - `thread`: `<REPO>#<PR_NUMBER>: <PR_TITLE> PERFECT review`, using the `title` returned in Step 1.
    - `project_path`: the main clone, `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. The worktree is deleted when the session ends.
-   - `body`: the Summary verdict table and the Recommendation line from the report.
-4. Reply in the same thread (`send_message` with `reply_to` set to the guide's message id) with the report file in `attachments` and one line: the full PERFECT report, with line comments welcome.
-5. Show the chat the Summary verdict table, the Recommendation, and the thread link. Do not print the full report in the chat.
+   - `body`: the message body in the Review format below.
+4. Show the chat the verdict table, the Recommendation, and the thread link.
 
 Replies in that thread arrive in this session. Act on what they ask, for example posting a finding as a PR comment, and answer in the same thread.
 
@@ -171,103 +175,36 @@ Replies in that thread arrive in this session. Act on what they ask, for example
 | PASS | No issues found for this principle | No |
 | N/A | Not applicable (Taste only) | No |
 
-## Blocking issue detail
+## Finding format
 
-Every FAIL and NEEDS DISCUSSION finding, plus any CONCERN you judge blocking, gets one entry in the report's Blocking issues section. Order by principle number, so Purpose failures lead, and number from 1.
+One finding per defect, not per site. The same defect at several call sites is one finding that cites the other sites.
 
-One entry per defect, not per site. The same defect at several call sites is one entry that cites the other sites and shows one representative diff.
-
-| Part | Rule |
-|---|---|
-| Citation | Backticked `path/to/file.ex:42`, ranges `:42-50`. Line numbers from `$REVIEW_DIR`, never from `gh pr diff`. |
-| Snippet | Copied verbatim from `$REVIEW_DIR/<path>`, at most 10 lines, in a language-tagged fence. A paraphrase is not findable on the GitHub page. Use a four-backtick fence when the copied lines contain a fence of their own. |
-| Description | One or two sentences naming the underlying concern. The reasoning is already in the principle section above — do not restate it. |
-| Diff | A fenced `diff` with `-`/`+` and only the context lines needed to place the change. No `@@` headers — invented hunk offsets mislead. |
-
-When the fix is not a localized edit — the PR solves a different problem, a test file is missing entirely, the approach needs the author — omit the diff fence, write `No localized patch`, and state in one or two sentences what has to change. Never fabricate a diff to satisfy the format.
-
-## Report
+In a chapter, each finding is one short block:
 
 ````markdown
-# PERFECT Review: PR #<ID> — <PR Title>
+**2.1 · CONCERN · blocking** `lib/billing/invoice.ex:42` (also `:88`)
+A `nil` customer reaches `Invoice.total/1`, which crashes the checkout request. Return `{:error, :no_customer}` before totalling.
 
-**PR**: <URL>
-**Author**: <author>
-**Base**: <base-branch> <- <head-branch>
-**Files changed**: <count> (+<additions> -<deletions>)
+```diff
+- total = Invoice.total(customer)
++ with %Customer{} <- customer, do: Invoice.total(customer)
+```
+````
 
----
+- The heading line: ID, severity, `blocking` or `non-blocking`, then the backticked citation (`path:line`, ranges `:42-50`) with line numbers from `$REVIEW_DIR`.
+- One or two sentences: the problem and its impact, then the fix.
+- Blocking findings add a fenced `diff` with `-`/`+` and only the context lines needed to place the change. No `@@` headers — invented hunk offsets mislead. No verbatim snippet: the diff renders beside the overview already.
+- When the fix is not a localized edit, write `No localized patch` and say in one or two sentences what has to change. Never fabricate a diff to satisfy the format.
+- Taste findings say they are opinion.
 
-## 1. Purpose
+A finding in the body uses the same format, without a citation when it has none.
 
-**Verdict**: PASS | FAIL | NEEDS DISCUSSION
+## Review format
 
-<The task, as understood from the PR description or linked ticket>
+The message body:
 
-<How the implementation approaches it, and any gap between the two>
-
-### Findings
-- **[file:line]**: <finding with reasoning>
-
----
-
-## 2. Edge Cases
-
-**Verdict**: PASS | CONCERN | FAIL
-
-### Findings
-- **[file:line]**: <the case, why it matters, proposed handling>
-
----
-
-## 3. Reliability
-
-**Verdict**: PASS | CONCERN | FAIL
-
-### Findings
-- **[file:line]**: <performance or security concern with reasoning>
-
----
-
-## 4. Form
-
-**Verdict**: PASS | CONCERN | FAIL
-
-### Findings
-- **[file:line]**: <design concern with concrete cost and an alternative>
-
----
-
-## 5. Evidence
-
-**Verdict**: PASS | CONCERN | FAIL
-
-<CI status and coverage assessment>
-
-### Findings
-- **[file:line]**: <test gap or test quality issue>
-
----
-
-## 6. Clarity
-
-**Verdict**: PASS | CONCERN
-
-### Findings
-- **[file:line]**: <clarity issue with a suggested improvement>
-
----
-
-## 7. Taste
-
-**Verdict**: N/A (non-blocking)
-
-### Suggestions (non-blocking)
-- **[file:line]**: <preference, marked as opinion>
-
----
-
-## Summary
+````markdown
+**PR**: <URL> · **Author**: <author> · **Base**: <base-branch> <- <head-branch> · **Files changed**: <count> (+<additions> -<deletions>)
 
 | Principle | Verdict |
 |-----------|---------|
@@ -281,26 +218,20 @@ When the fix is not a localized edit — the PR solves a different problem, a te
 
 **Recommendation**: APPROVE / REQUEST CHANGES / NEEDS DISCUSSION
 
-### Blocking issues
+<The task as you understood it, in one or two sentences. Add one line each when they apply: no specialized skill was consulted; local tests were not run.>
 
-<"None." when there are none, otherwise one numbered block per issue:>
+### Not in the diff
 
-#### 1. <short title> — <principle>
+<Body findings in the finding format, blocking first. Omit this heading when there are none.>
 
-`<path>:<line>` (also `<path>:<line>`, `<path>:<line>` for the same defect elsewhere)
+### Index
 
-```<language>
-<snippet copied verbatim from $REVIEW_DIR/<path>>
-```
+**Blocking**
+- 2.1 Nil customer crashes checkout (chapter: Checkout guard)
 
-<one or two sentences naming the concern>
-
-```diff
-- <current>
-+ <replacement>
-```
-
-### Top suggestions (non-blocking)
-
-1. <suggestion summary>
+**Non-blocking**
+- 6.1 `calc` names no quantity (chapter: Invoice totals)
+- 7.1 Prefer a pipeline in `build_lines/1`, opinion (chapter: Invoice totals)
 ````
+
+The index lists every chapter finding, one line each: ID, a short title, and the chapter's exact title. Order each group by ID. Write `None.` under a group with no findings. Body findings are not repeated in the index.
