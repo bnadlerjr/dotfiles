@@ -9,10 +9,11 @@ Choose one review transport before the first user interaction, then keep the who
 
 ## Select the transport
 
-1. If a `plannotator_inbox` tool is available, use the Inbox transport.
-2. Otherwise, use the native transport.
+1. Inside herdr-core (`HC_TERMINAL_ID` is set), if `plannotator-tui` and `hc` are on `PATH`, use the Plannotator TUI transport.
+2. Otherwise, if a `plannotator_inbox` tool is available, use the Inbox transport.
+3. Otherwise, use the native transport.
 
-Choose once per workflow run. Never fail, install software, or ask the user to configure Plannotator because the Inbox tool is absent. Do not switch transports halfway through a run unless the selected transport stops working and the user agrees to continue in chat.
+Choose once per workflow run. Never fail, install software, or ask the user to configure Plannotator because a preferred transport is absent. Do not switch transports halfway through a run unless the selected transport stops working and the user agrees to continue in chat.
 
 ## Shared rules
 
@@ -22,6 +23,26 @@ Choose once per workflow run. Never fail, install software, or ask the user to c
 - After asking a blocking question or presenting a draft for review, end the turn. Do not poll or duplicate the request on another transport.
 - Treat explicit approval as approval, explicit stopping as stopping, and all actionable comments or annotations as revision feedback.
 - If approval includes feedback that changes the approved artifact, revise and request approval again.
+
+## Plannotator TUI transport
+
+Use `scripts/review-gate.sh <markdown-file>`. It opens a gated review in a child hc terminal, blocks on the atomic result file, prints one decision JSON object, and cleans up its private state. Run it with a long shell-tool timeout so the person has time to review. Do not use `hc send`, poll from the agent, or open a parallel Inbox thread.
+
+When maintaining this transport, run `scripts/test-review-gate.sh`.
+
+### Ask decisions
+
+1. Write the decisions to a temporary Markdown file. Include each decision's context, naturally ordered choices, recommendation, and reason. State that **Approve** accepts every recommendation not overridden by an annotation; the person annotates another choice or the prompt and Sends to answer differently.
+2. Run `scripts/review-gate.sh "$file"` and wait for its JSON result.
+3. Interpret `approved` as the documented recommendations, `annotated` from its feedback, and `dismissed` as no answer. If feedback is ambiguous or thinks aloud, read back the interpretation in another gated review and wait for confirmation.
+4. Remove the temporary Markdown file after interpreting the result.
+
+### Review drafts
+
+1. Write the complete draft to a file. When the caller requires an artifact-only draft, show it only in the TUI, not in chat too.
+2. Run `scripts/review-gate.sh "$file"` and wait for its JSON result.
+3. `annotated` means revise. `approved` means approved; feedback on an approval is guidance unless it changes the artifact, in which case revise and request approval again. `dismissed` decides nothing.
+4. On a launcher, child, or result error, report the failure and do not infer a decision or switch transports without the person's agreement.
 
 ## Inbox transport
 
