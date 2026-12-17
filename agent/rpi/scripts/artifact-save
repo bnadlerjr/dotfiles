@@ -1,0 +1,276 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+
+"""Save a Markdown document with artifact frontmatter."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from collections.abc import Mapping
+from datetime import date
+from pathlib import Path
+
+
+NAME_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+ISSUE_DIRECTORY_PATTERN = re.compile(r"([A-Z]+-[0-9]+)(?:-.*)?")
+DATED_DIRECTORY_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-(.+)")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Save a Markdown document with artifact frontmatter."
+    )
+    parser.add_argument("directory", help="Artifact directory")
+    parser.add_argument("type", help="Artifact type in kebab-case")
+    parser.add_argument(
+        "--qualifier",
+        help="Optional kebab-case qualifier appended to the filename",
+    )
+    parser.add_argument(
+        "--tracker",
+        choices=("jira", "linear"),
+        help="Issue tracker; required for issue directories",
+    )
+    return parser.parse_args()
+
+
+def artifact_root(env: Mapping[str, str] = os.environ) -> Path:
+    configured = env.get("AGENT_DOCS_ROOT")
+    if configured:
+        return Path(configured).expanduser()
+
+    data_home = env.get("XDG_DATA_HOME")
+    return (
+        Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
+    ) / "agent-artifacts"
+
+
+def die(message: str) -> None:
+    print(f"error: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def validate_name(label: str, value: str) -> None:
+    if not NAME_PATTERN.fullmatch(value):
+        die(f"invalid {label} '{value}' (expected kebab-case)")
+
+
+def directory_key(directory: Path) -> tuple[str, str | None]:
+    issue_match = ISSUE_DIRECTORY_PATTERN.fullmatch(directory.name)
+    if issue_match:
+        issue_id = issue_match.group(1)
+        return issue_id, issue_id
+
+    dated_match = DATED_DIRECTORY_PATTERN.fullmatch(directory.name)
+    if dated_match:
+        return dated_match.group(1), None
+
+    die(
+        f"'{directory.name}' is neither <ISSUE-ID>-<slug> nor "
+        "YYYY-MM-DD-<slug>"
+    )
+
+
+def repository_name() -> str:
+    result = subprocess.run(
+        ["git", "remote", "get-url", "origin"], capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        die(f"no git remote 'origin' in {Path.cwd()}")
+
+    remote = result.stdout.strip()
+    without_suffix = remote.removesuffix(".git")
+    match = re.search(r"(?:^|[:/])([^/:]+/[^/]+)$", without_suffix)
+    if not match:
+        die(f"could not read owner/repo from remote '{remote}'")
+    return match.group(1)
+
+
+def frontmatter_lines(path: Path) -> list[str]:
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return []
+
+    if not lines or lines[0] != "---":
+        return []
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        return []
+    return lines[1:end]
+
+
+def parent_issue(tracker: str, issue_id: str) -> str | None:
+    command = (
+        ["jira", "issue", "view", issue_id, "--raw"]
+        if tracker == "jira"
+        else ["linearis", "issues", "read", issue_id]
+    )
+    try:
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise ValueError
+        payload = json.loads(result.stdout)
+        if not isinstance(payload, Mapping):
+            raise ValueError
+
+        if tracker == "jira":
+            fields = payload.get("fields")
+            if not isinstance(fields, Mapping):
+                raise ValueError
+            parent_data = fields.get("parent")
+            parent_key = "key"
+        else:
+            parent_data = payload.get("parent")
+            parent_key = "identifier"
+
+        if parent_data is None:
+            return None
+        if not isinstance(parent_data, Mapping):
+            raise ValueError
+        parent = parent_data.get(parent_key)
+        if parent is not None and not isinstance(parent, str):
+            raise ValueError
+        return parent
+    except (AttributeError, FileNotFoundError, json.JSONDecodeError, ValueError):
+        print(
+            f"warning: could not read {issue_id} from {tracker}; "
+            "ParentIssue left out",
+            file=sys.stderr,
+        )
+        return None
+
+
+def strip_frontmatter(document: str) -> str:
+    lines = document.splitlines()
+    if lines and lines[0] == "---":
+        try:
+            lines = lines[lines.index("---", 1) + 1 :]
+        except ValueError:
+            pass
+    return "\n".join(lines)
+
+
+def existing_created(path: Path, today: str) -> str:
+    return next(
+        (line for line in frontmatter_lines(path) if line.startswith("Created:")),
+        f'Created: "[[{today}]]"',
+    )
+
+
+def render_artifact(
+    *,
+    body: str,
+    artifact_type: str,
+    created: str,
+    today: str,
+    repository: str,
+    tracker: str | None,
+    issue_id: str | None,
+    parent: str | None,
+) -> str:
+    lines = [
+        "---",
+        "tags:",
+        "  - agent-artifact",
+        "  - resource",
+        f"  - {artifact_type}",
+        created,
+        f"Modified: {today}",
+        "AutoNoteMover: disable",
+    ]
+    if tracker and issue_id:
+        lines.extend([f"IssueTracker: {tracker}", f"Issue: {issue_id}"])
+    if parent:
+        lines.append(f"ParentIssue: {parent}")
+    lines.extend(
+        [
+            "Status: Active",
+            "Repositories:",
+            f"  - {repository}",
+            "---",
+            body,
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    args = parse_args()
+    root = artifact_root()
+
+    if not root.is_dir():
+        die(f"AGENT_DOCS_ROOT does not exist: {root}")
+
+    directory = Path(args.directory).expanduser()
+    if not directory.is_dir():
+        die(f"directory does not exist: {directory}")
+    directory = directory.resolve()
+    root = root.resolve()
+    if directory.parent != root:
+        die(f"{directory} is not directly under {root}")
+
+    validate_name("type", args.type)
+    if args.qualifier:
+        validate_name("qualifier", args.qualifier)
+
+    key, issue_id = directory_key(directory)
+    if issue_id and not args.tracker:
+        die("--tracker is required for issue directories")
+
+    qualifier = f"-{args.qualifier}" if args.qualifier else ""
+    output = directory / f"{key}-{args.type}{qualifier}.md"
+    repository = repository_name()
+    parent = parent_issue(args.tracker, issue_id) if args.tracker and issue_id else None
+
+    body = strip_frontmatter(sys.stdin.read())
+    if not body.strip():
+        die("document on stdin is empty")
+
+    today = date.today().isoformat()
+    created = existing_created(output, today)
+    if output.is_file():
+        print(f"replaced {output}", file=sys.stderr)
+
+    content = render_artifact(
+        body=body,
+        artifact_type=args.type,
+        created=created,
+        today=today,
+        repository=repository,
+        tracker=args.tracker,
+        issue_id=issue_id,
+        parent=parent,
+    )
+
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=directory,
+            prefix=".artifact-save.",
+            delete=False,
+        ) as temporary:
+            temporary.write(content)
+            temporary_path = Path(temporary.name)
+        temporary_path.chmod(0o644)
+        temporary_path.replace(output)
+    finally:
+        if temporary_path and temporary_path.exists():
+            temporary_path.unlink()
+
+    print(output)
+
+
+if __name__ == "__main__":
+    main()
+
+# vim: set filetype=python :

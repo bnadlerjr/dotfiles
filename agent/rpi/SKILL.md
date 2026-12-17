@@ -15,7 +15,7 @@ Help the user research a change, plan its design, and implement it.
 
 ## Workflow
 ### 1. Gather Context
-Look for [existing artifacts](references/saving-artifacts), read [Jira issues](references/using-jira) and/or [Linear issues](references/using-linear).
+Read any stories, tasks, etc. from [issue trackers](references/issue-trackers.md), look for [existing artifacts](references/working-with-artifacts.md).
 
 ### 2. Choose the Step
 
@@ -38,7 +38,7 @@ Load the matching step workflow from `references/<step>`:
 
 ### 3.Work With the User
 
-Work with the user to complete the step. For steps that have artifact documents, [update the existing one](references/saving-artifacts) by default. [Create one](references/saving-artifacts) when needed or requested.
+Work with the user to complete the step. For steps that have artifact documents, [update the existing one](references/working-with-artifacts.md) by default. [Create one](references/working-with-artifacts.md) when needed or requested.
 
 ### 4. Suggest the Next Step
 Suggest the next step in [the workflow](references/workflow-guide.md) if there is one.

@@ -1,0 +1,169 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+
+"""Create or find an artifact directory for tracked or untracked work."""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+from typing import Mapping
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Create or find an artifact directory for tracked or untracked work."
+    )
+    tracker = parser.add_mutually_exclusive_group()
+    tracker.add_argument(
+        "--jira",
+        action="store_const",
+        const="jira",
+        dest="tracker",
+        help="Fetch the issue title from Jira (default)",
+    )
+    tracker.add_argument(
+        "--linear",
+        action="store_const",
+        const="linear",
+        dest="tracker",
+        help="Fetch the issue title from Linear",
+    )
+    tracker.add_argument(
+        "--describe",
+        action="store_const",
+        const="none",
+        dest="tracker",
+        help="Create a dated directory from a description instead of an issue",
+    )
+    parser.add_argument(
+        "value",
+        metavar="issue_or_description",
+        help="Issue ID to look up or description for untracked work",
+    )
+    parser.set_defaults(tracker="jira")
+    return parser.parse_args()
+
+
+def artifact_root(env: Mapping[str, str] = os.environ) -> Path:
+    configured = env.get("AGENT_DOCS_ROOT")
+    if configured:
+        return Path(configured).expanduser()
+
+    data_home = env.get("XDG_DATA_HOME")
+    return (
+        Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
+    ) / "agent-artifacts"
+
+
+def to_kebab_case(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+def die(message: str) -> None:
+    print(f"error: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def existing_issue_directory(root: Path, issue_id: str) -> Path | None:
+    exact = root / issue_id
+    if exact.is_dir():
+        return exact
+
+    return next((path for path in sorted(root.glob(f"{issue_id}-*")) if path.is_dir()), None)
+
+
+def fetch_issue_title(tracker: str, issue_id: str) -> str:
+    if tracker == "linear" and shutil.which("linearis") is None:
+        die(
+            "linearis not found on PATH; install a reviewed version: "
+            "npm install -g linearis@<version>"
+        )
+
+    command = (
+        ["jira", "issue", "view", issue_id, "--raw"]
+        if tracker == "jira"
+        else ["linearis", "issues", "read", issue_id]
+    )
+
+    try:
+        result = subprocess.run(command, capture_output=True, text=True)
+    except FileNotFoundError as error:
+        die(f"{error.filename} not found on PATH")
+
+    try:
+        payload = json.loads(result.stdout)
+        title = (
+            payload.get("fields", {}).get("summary", "")
+            if tracker == "jira"
+            else payload.get("title", "")
+        )
+    except (AttributeError, json.JSONDecodeError):
+        title = ""
+
+    if not title:
+        if result.stderr:
+            print(result.stderr, end="" if result.stderr.endswith("\n") else "\n", file=sys.stderr)
+        die(f"could not fetch title for {tracker} issue {issue_id}")
+
+    return title
+
+
+def shorten_title(title: str, max_length: int = 80) -> str:
+    slug = to_kebab_case(title)
+    if len(slug) <= max_length:
+        return slug
+
+    shortened = slug[:max_length]
+    if slug[max_length] == "-":
+        return shortened
+    if "-" in shortened:
+        return shortened.rsplit("-", 1)[0]
+    return shortened
+
+
+def main() -> None:
+    args = parse_args()
+    root = artifact_root()
+    if not root.is_dir():
+        die(f"AGENT_DOCS_ROOT does not exist: {root}")
+
+    if args.tracker == "none":
+        title = args.value
+        if not title:
+            die("description is empty")
+        prefix = date.today().isoformat()
+    else:
+        issue_id = args.value
+        if not re.fullmatch(r"[A-Z]+-[0-9]+", issue_id):
+            die(f"invalid issue id '{issue_id}' (expected PROJECT-123)")
+
+        existing = existing_issue_directory(root, issue_id)
+        if existing:
+            print(existing)
+            return
+
+        title = fetch_issue_title(args.tracker, issue_id)
+        prefix = issue_id
+
+    slug = shorten_title(title)
+    if not slug:
+        die(f"title '{title}' produced an empty slug")
+
+    directory = root / f"{prefix}-{slug}"
+    directory.mkdir(parents=True, exist_ok=True)
+    print(directory)
+
+
+if __name__ == "__main__":
+    main()
+
+# vim: set filetype=python :

@@ -1,0 +1,96 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+
+"""Gather artifacts for an issue ID into LLM-ready output."""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Gather artifacts for an issue ID into LLM-ready output."
+    )
+    parser.add_argument("issue_id", help="Issue ID to search for")
+    parser.add_argument(
+        "-l",
+        "--list",
+        action="store_true",
+        dest="list_only",
+        help="List matching artifact paths without printing their contents",
+    )
+    parser.add_argument(
+        "-a",
+        "--archived",
+        action="store_true",
+        dest="include_archived",
+        help="Include artifacts in archived directories",
+    )
+    return parser.parse_args()
+
+
+def artifact_root() -> Path:
+    configured = os.environ.get("AGENT_DOCS_ROOT")
+    if configured:
+        return Path(configured).expanduser()
+
+    data_home = os.environ.get("XDG_DATA_HOME")
+    return (
+        Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
+    ) / "agent-artifacts"
+
+
+def gather_artifacts(root: Path, issue_id: str, include_archived: bool) -> list[Path]:
+    needle = issue_id.casefold()
+    matches: list[Path] = []
+
+    for path in root.rglob("*.md"):
+        if not include_archived and "archived" in path.relative_to(root).parts[:-1]:
+            continue
+        if path.name == "Index.md":
+            continue
+
+        try:
+            content_matches = needle in path.read_text(errors="ignore").casefold()
+        except OSError:
+            content_matches = False
+
+        if needle in path.name.casefold() or content_matches:
+            matches.append(path)
+
+    return sorted(set(matches))
+
+
+def main() -> None:
+    args = parse_args()
+    root = artifact_root()
+    files = gather_artifacts(root, args.issue_id, args.include_archived)
+
+    if not files:
+        print(f"No artifacts found for {args.issue_id}", file=sys.stderr)
+        return
+
+    if args.list_only:
+        print(*files, sep="\n")
+        return
+
+    for path in files:
+        print(f"=== {path.relative_to(root)} ===")
+        print()
+        content = path.read_text(errors="ignore")
+        sys.stdout.write(content)
+        if not content.endswith("\n"):
+            print()
+        print()
+        print()
+
+
+if __name__ == "__main__":
+    main()
+
+# vim: set filetype=python :
